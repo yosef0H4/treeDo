@@ -3,16 +3,18 @@ import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.sqldelight)
-    id("com.android.library")
 }
 
 @OptIn(ExperimentalKotlinGradlePluginApi::class)
 kotlin {
-    androidTarget {
-        compilations.all {
-            compileTaskProvider.configure { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+    android {
+        namespace = "com.todo.shared"
+        compileSdk = 36
+        minSdk = 26
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
     jvm("desktop") {
@@ -56,16 +58,6 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.swing)
             }
         }
-    }
-}
-
-android {
-    namespace = "com.todo.shared"
-    compileSdk = 36
-    defaultConfig { minSdk = 26 }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
     }
 }
 

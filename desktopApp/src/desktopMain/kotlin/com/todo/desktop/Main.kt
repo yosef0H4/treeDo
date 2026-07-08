@@ -8,10 +8,11 @@ import com.todo.di.sharedModule
 import com.todo.viewmodel.TodoListViewModel
 import org.koin.compose.KoinApplication
 import org.koin.compose.koinInject
+import org.koin.dsl.koinConfiguration
 
 fun main() = application {
     Window(onCloseRequest = ::exitApplication, title = "Todo") {
-        KoinApplication(application = {
+        KoinApplication(configuration = koinConfiguration {
             modules(desktopModule(), sharedModule("http://localhost:8080"))
         }) {
             val viewModel = koinInject<TodoListViewModel>()

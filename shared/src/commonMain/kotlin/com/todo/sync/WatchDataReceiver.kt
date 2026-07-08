@@ -3,7 +3,7 @@ package com.todo.sync
 import com.todo.model.TodoItem
 import com.todo.repository.TodoRepository
 import com.todo.wear.WatchCommandSender
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 
 /**
  * Applied on the watch when the phone pushes an updated item list via DataClient.

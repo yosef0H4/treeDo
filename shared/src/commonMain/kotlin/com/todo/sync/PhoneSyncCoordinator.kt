@@ -3,7 +3,7 @@ package com.todo.sync
 import com.todo.model.TodoItem
 import com.todo.repository.TodoRepository
 import com.todo.wear.WearDataPusher
-import kotlinx.datetime.Clock
+import kotlin.time.Clock
 
 /**
  * Coordinates server sync (Ktor) and watch push (Data Layer) on the phone.
