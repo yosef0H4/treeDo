@@ -67,11 +67,17 @@ private data class EditorDialogState(
     val minute: Int,
 )
 
+private data class EndOfDayDialogState(
+    val hour: Int,
+    val minute: Int,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TodoScreen(viewModel: TodoListViewModel = koinViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var dialogState by remember { mutableStateOf<EditorDialogState?>(null) }
+    var endOfDayDialogState by remember { mutableStateOf<EndOfDayDialogState?>(null) }
 
     Scaffold(
         topBar = {
@@ -125,6 +131,13 @@ fun TodoScreen(viewModel: TodoListViewModel = koinViewModel()) {
         } else {
             EditorScreen(
                 items = uiState.editorItems,
+                endOfDayMinutes = uiState.endOfDayMinutes,
+                onEditEndOfDay = {
+                    endOfDayDialogState = EndOfDayDialogState(
+                        hour = uiState.endOfDayMinutes / 60,
+                        minute = uiState.endOfDayMinutes % 60,
+                    )
+                },
                 onEdit = { item ->
                     dialogState = EditorDialogState(
                         item = item,
@@ -153,11 +166,24 @@ fun TodoScreen(viewModel: TodoListViewModel = koinViewModel()) {
             },
         )
     }
+
+    endOfDayDialogState?.let { state ->
+        EndOfDayDialog(
+            state = state,
+            onDismiss = { endOfDayDialogState = null },
+            onConfirm = { hour, minute ->
+                viewModel.updateEndOfDay(hour, minute)
+                endOfDayDialogState = null
+            },
+        )
+    }
 }
 
 @Composable
 private fun EditorScreen(
     items: List<TodoItem>,
+    endOfDayMinutes: Int,
+    onEditEndOfDay: () -> Unit,
     onEdit: (TodoItem) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -166,6 +192,18 @@ private fun EditorScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item("end-of-day") {
+            ListItem(
+                headlineContent = { Text("End of day") },
+                supportingContent = { Text(RecurringTaskScheduler.formatEditorTime(endOfDayMinutes)) },
+                trailingContent = {
+                    IconButton(onClick = onEditEndOfDay) {
+                        Icon(Icons.Default.Edit, "Edit end of day")
+                    }
+                }
+            )
+            HorizontalDivider()
+        }
         items(items, key = { it.id }) { item ->
             ListItem(
                 headlineContent = { Text(item.title) },
@@ -240,6 +278,47 @@ private fun TaskDialog(
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }
+        },
+    )
+}
+
+@Composable
+private fun EndOfDayDialog(
+    state: EndOfDayDialogState,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var hour by remember(state) { mutableIntStateOf(state.hour) }
+    var minute by remember(state) { mutableIntStateOf(state.minute) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("End of day") },
+        text = {
+            OutlinedButton(
+                onClick = {
+                    TimePickerDialog(
+                        context,
+                        { _, selectedHour, selectedMinute ->
+                            hour = selectedHour
+                            minute = selectedMinute
+                        },
+                        hour,
+                        minute,
+                        false,
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(RecurringTaskScheduler.formatEditorTime(hour * 60 + minute))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(hour, minute) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
 }

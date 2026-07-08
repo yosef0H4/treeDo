@@ -51,11 +51,17 @@ private data class EditorDialogState(
     val minute: Int,
 )
 
+private data class EndOfDayDialogState(
+    val hour: Int,
+    val minute: Int,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TodoApp(viewModel: TodoListViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var dialogState by remember { mutableStateOf<EditorDialogState?>(null) }
+    var endOfDayDialogState by remember { mutableStateOf<EndOfDayDialogState?>(null) }
 
     MaterialTheme {
         Scaffold(
@@ -100,6 +106,13 @@ fun TodoApp(viewModel: TodoListViewModel) {
             } else {
                 EditorScreen(
                     items = uiState.editorItems,
+                    endOfDayMinutes = uiState.endOfDayMinutes,
+                    onEditEndOfDay = {
+                        endOfDayDialogState = EndOfDayDialogState(
+                            hour = uiState.endOfDayMinutes / 60,
+                            minute = uiState.endOfDayMinutes % 60,
+                        )
+                    },
                     onEdit = { item ->
                         dialogState = EditorDialogState(
                             item,
@@ -125,12 +138,25 @@ fun TodoApp(viewModel: TodoListViewModel) {
                 },
             )
         }
+
+        endOfDayDialogState?.let { state ->
+            EndOfDayDialog(
+                state = state,
+                onDismiss = { endOfDayDialogState = null },
+                onConfirm = { hour, minute ->
+                    viewModel.updateEndOfDay(hour, minute)
+                    endOfDayDialogState = null
+                },
+            )
+        }
     }
 }
 
 @Composable
 private fun EditorScreen(
     items: List<TodoItem>,
+    endOfDayMinutes: Int,
+    onEditEndOfDay: () -> Unit,
     onEdit: (TodoItem) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -139,6 +165,15 @@ private fun EditorScreen(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item("end-of-day") {
+            ListItem(
+                headlineContent = { Text("End of day") },
+                supportingContent = { Text(RecurringTaskScheduler.formatEditorTime(endOfDayMinutes)) },
+                trailingContent = {
+                    IconButton(onClick = onEditEndOfDay) { Icon(Icons.Default.Edit, "Edit end of day") }
+                }
+            )
+        }
         items(items, key = { it.id }) { item ->
             ListItem(
                 headlineContent = { Text(item.title) },
@@ -201,6 +236,47 @@ private fun TaskDialog(
             ) {
                 Text(if (state.item == null) "Add" else "Save")
             }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun EndOfDayDialog(
+    state: EndOfDayDialogState,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    var hour by remember(state) { mutableIntStateOf(state.hour) }
+    var minute by remember(state) { mutableIntStateOf(state.minute) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("End of day") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TimeField("Hour", displayHour(hour), 1, 12, { value -> hour = to24Hour(value, isPm(hour)) }, Modifier.width(120.dp))
+                    TimeField("Minute", minute, 0, 59, { minute = it }, Modifier.width(120.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !isPm(hour),
+                        onClick = { hour = to24Hour(displayHour(hour), false) },
+                        label = { Text("AM") },
+                    )
+                    FilterChip(
+                        selected = isPm(hour),
+                        onClick = { hour = to24Hour(displayHour(hour), true) },
+                        label = { Text("PM") },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(hour, minute) }) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

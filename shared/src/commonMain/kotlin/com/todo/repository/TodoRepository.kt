@@ -11,6 +11,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 class TodoRepository(private val db: TodoDatabase) {
+    companion object {
+        const val END_OF_DAY_KEY = "end_of_day_minutes"
+        const val DEFAULT_END_OF_DAY_MINUTES = 23 * 60 + 59
+    }
 
     fun observeAll(): Flow<List<TodoItem>> =
         db.todoQueries.selectAll()
@@ -63,6 +67,14 @@ class TodoRepository(private val db: TodoDatabase) {
 
     suspend fun setSyncCursor(ts: Long) = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta("last_pulled_at", ts.toString())
+    }
+
+    suspend fun getEndOfDayMinutes(): Int = withContext(Dispatchers.Default) {
+        db.todoQueries.getSyncMeta(END_OF_DAY_KEY).executeAsOneOrNull()?.toIntOrNull() ?: DEFAULT_END_OF_DAY_MINUTES
+    }
+
+    suspend fun setEndOfDayMinutes(minutes: Int) = withContext(Dispatchers.Default) {
+        db.todoQueries.upsertSyncMeta(END_OF_DAY_KEY, minutes.toString())
     }
 
     private fun DbTodoItem.toDomain() = TodoItem(

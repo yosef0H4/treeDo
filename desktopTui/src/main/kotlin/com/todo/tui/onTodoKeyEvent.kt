@@ -26,6 +26,7 @@ internal fun Modifier.onTodoKeyEvent(
     mode: InputMode,
     screenMode: ScreenMode,
     selectedItem: TodoItem?,
+    endOfDayMinutes: Int,
     onModeChange: (InputMode) -> Unit,
     onMove: (delta: Int) -> Unit,
     onSuccess: () -> Unit,
@@ -33,6 +34,7 @@ internal fun Modifier.onTodoKeyEvent(
     onDelete: () -> Unit,
     onSync: () -> Unit,
     onSubmitEditor: (TodoItem?, String, String) -> Unit,
+    onSubmitEndOfDay: (String) -> Unit,
     onToggleScreen: () -> Unit,
 ): Modifier = onKeyEvent { event ->
     when (mode) {
@@ -43,6 +45,14 @@ internal fun Modifier.onTodoKeyEvent(
                 if (screenMode == ScreenMode.MAIN) {
                     onSuccess()
                 } else {
+                    if (selectedItem == null) {
+                        onModeChange(
+                            InputMode.EditingEndOfDay(
+                                timeout = RecurringTaskScheduler.formatEditorTime(endOfDayMinutes).lowercase().replace(" ", ""),
+                            )
+                        )
+                        return@onKeyEvent true
+                    }
                     val item = selectedItem ?: return@onKeyEvent false
                     onModeChange(
                         InputMode.EditingItem(
@@ -87,6 +97,16 @@ internal fun Modifier.onTodoKeyEvent(
                         }
                     }
                 )
+            }
+        }
+        is InputMode.EditingEndOfDay -> when (event) {
+            Enter -> if (parseTimeout(mode.timeout) != null) onSubmitEndOfDay(mode.timeout.trim())
+            Escape -> onModeChange(InputMode.Browsing)
+            Backspace -> onModeChange(mode.copy(timeout = mode.timeout.dropLast(1)))
+            else -> {
+                if (event.key.length != 1 || event.ctrl || event.alt) return@onKeyEvent false
+                val allowed = event.key in "0123456789:apmAPM"
+                onModeChange(if (allowed) mode.copy(timeout = mode.timeout + event.key) else mode)
             }
         }
     }
