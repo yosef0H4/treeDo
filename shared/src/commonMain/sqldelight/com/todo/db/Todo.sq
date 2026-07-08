@@ -1,0 +1,43 @@
+CREATE TABLE TodoItem (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    done INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    syncedAt INTEGER
+);
+
+CREATE TABLE SyncMeta (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+selectAll:
+SELECT * FROM TodoItem WHERE deleted = 0 ORDER BY createdAt DESC;
+
+selectById:
+SELECT * FROM TodoItem WHERE id = ?;
+
+upsert:
+INSERT OR REPLACE INTO TodoItem(id, title, notes, done, deleted, createdAt, updatedAt, syncedAt)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteById:
+UPDATE TodoItem SET deleted = 1, updatedAt = ? WHERE id = ?;
+
+pendingSync:
+SELECT * FROM TodoItem WHERE syncedAt IS NULL OR updatedAt > syncedAt;
+
+markSynced:
+UPDATE TodoItem SET syncedAt = ? WHERE id = ?;
+
+selectAllIncludingDeleted:
+SELECT * FROM TodoItem ORDER BY createdAt DESC;
+
+getSyncMeta:
+SELECT value FROM SyncMeta WHERE key = ?;
+
+upsertSyncMeta:
+INSERT OR REPLACE INTO SyncMeta(key, value) VALUES (?, ?);

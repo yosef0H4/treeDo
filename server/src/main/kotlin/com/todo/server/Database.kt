@@ -1,0 +1,25 @@
+package com.todo.server
+
+import org.jetbrains.exposed.dao.id.IdTable
+import org.jetbrains.exposed.sql.Database
+import org.jetbrains.exposed.sql.SchemaUtils
+import org.jetbrains.exposed.sql.transactions.transaction
+
+object TodoTable : IdTable<String>("todo_item") {
+    override val id = varchar("id", 36).entityId()
+    override val primaryKey = PrimaryKey(id)
+    val title = varchar("title", 500)
+    val notes = text("notes").default("")
+    val done = bool("done").default(false)
+    val deleted = bool("deleted").default(false)
+    val createdAt = long("created_at")
+    val updatedAt = long("updated_at")
+    val syncedAt = long("synced_at").nullable()
+}
+
+fun initDatabase(url: String = "jdbc:h2:mem:todo;DB_CLOSE_DELAY=-1") {
+    Database.connect(url, driver = "org.h2.Driver")
+    transaction {
+        SchemaUtils.create(TodoTable)
+    }
+}

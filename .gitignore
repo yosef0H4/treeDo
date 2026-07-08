@@ -1,0 +1,36 @@
+# Gradle
+.gradle/
+build/
+**/build/
+!src/**/build/
+
+# Kotlin
+.kotlin/
+
+# Local config
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Android
+androidApp/build/
+*.apk
+*.ap_
+*.dex
+captures/
+
+# macOS
+.DS_Store
+
+# Logs
+*.log
+
+# Databases
+*.mv.db
+*.trace.db
+
+# Node (if any tooling)
+node_modules/
