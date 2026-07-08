@@ -84,7 +84,7 @@ fun TodoApp(viewModel: TodoListViewModel) {
         ) { padding ->
             if (uiState.mode == ScreenMode.MAIN) {
                 LazyColumn(Modifier.padding(padding).fillMaxSize()) {
-                    items(uiState.mainItems, key = { it.item.id }) { uiItem ->
+                    items(uiState.mainItems.take(4), key = { it.item.id }) { uiItem ->
                         ListItem(
                             headlineContent = { Text(uiItem.item.title) },
                             supportingContent = { Text(uiItem.countdown) },

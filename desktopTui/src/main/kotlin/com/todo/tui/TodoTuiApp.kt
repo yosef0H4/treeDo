@@ -40,7 +40,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf<InputMode>(InputMode.Browsing) }
-    val items = if (uiState.mode == ScreenMode.MAIN) uiState.mainItems.map { it.item } else uiState.editorItems
+    val items = if (uiState.mode == ScreenMode.MAIN) uiState.mainItems.take(4).map { it.item } else uiState.editorItems
     if (selectedIndex > items.lastIndex) selectedIndex = items.lastIndex.coerceAtLeast(0)
 
     Column(
@@ -77,7 +77,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
         } else {
             items.forEachIndexed { index, item ->
                 if (uiState.mode == ScreenMode.MAIN) {
-                    val countdown = uiState.mainItems.firstOrNull { it.item.id == item.id }?.countdown.orEmpty()
+                    val countdown = uiState.mainItems.take(4).firstOrNull { it.item.id == item.id }?.countdown.orEmpty()
                     Text(
                         "${if (index == selectedIndex) "> " else "  "}${item.title}  $countdown",
                         textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
