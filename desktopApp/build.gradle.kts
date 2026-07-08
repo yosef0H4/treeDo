@@ -10,11 +10,13 @@ plugins {
 
 kotlin {
     jvm("desktop") {
-        compilations.all { kotlinOptions.jvmTarget = "17" }
+        compilations.all {
+            compileTaskProvider.configure { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+        }
     }
 
     sourceSets {
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependencies {
                 implementation(project(":shared"))
                 implementation(compose.desktop.currentOs)
@@ -30,7 +32,7 @@ kotlin {
                 implementation("org.slf4j:slf4j-simple:2.0.13")
             }
         }
-        val desktopTest by getting {
+        getByName("desktopTest") {
             dependencies {
                 implementation(compose.desktop.uiTestJUnit4)
                 implementation(libs.kotlin.test)

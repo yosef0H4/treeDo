@@ -49,7 +49,7 @@ kotlin {
             implementation(libs.koin.android)
             implementation(libs.androidx.work.runtime)
         }
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependencies {
                 implementation(libs.ktor.client.cio)
                 implementation(libs.sqldelight.sqlite.driver)
