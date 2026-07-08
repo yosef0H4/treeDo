@@ -1,35 +1,42 @@
 package com.todo.sync
 
+import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TodoItem
 import com.todo.repository.TodoRepository
 import com.todo.wear.WatchCommandSender
 import kotlin.time.Clock
 
-/**
- * Applied on the watch when the phone pushes an updated item list via DataClient.
- * Pure Kotlin — fully testable without Android or GMS.
- */
 class WatchDataReceiver(private val repo: TodoRepository) {
     suspend fun applyItems(items: List<TodoItem>) {
         items.forEach { repo.upsert(it) }
     }
 }
 
-/**
- * Handles user actions on the watch (toggle done).
- * Updates local DB immediately for snappy UI, then sends command to phone.
- */
 class WatchActionHandler(
     private val repo: TodoRepository,
     private val commandSender: WatchCommandSender,
 ) {
-    suspend fun toggleDone(item: TodoItem) {
+    suspend fun markSuccess(item: TodoItem) {
+        advanceLocally(item)
+        commandSender.sendSuccess(item.id)
+    }
+
+    suspend fun markFail(item: TodoItem) {
+        advanceLocally(item)
+        commandSender.sendFail(item.id)
+    }
+
+    private suspend fun advanceLocally(item: TodoItem) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val normalized = RecurringTaskScheduler.rollForwardIfOverdue(item, now)
         repo.upsert(
-            item.copy(
-                done = !item.done,
-                updatedAt = Clock.System.now().toEpochMilliseconds(),
+            normalized.copy(
+                nextDueAt = RecurringTaskScheduler.advanceToNextDay(
+                    normalized.scheduledTimeMinutes,
+                    normalized.nextDueAt,
+                ),
+                updatedAt = now,
             )
         )
-        commandSender.sendToggle(item.id)
     }
 }

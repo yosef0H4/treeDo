@@ -3,6 +3,7 @@ package com.todo.tui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -13,76 +14,136 @@ import com.jakewharton.mosaic.ui.Column
 import com.jakewharton.mosaic.ui.Spacer
 import com.jakewharton.mosaic.ui.Text
 import com.jakewharton.mosaic.ui.TextStyle
+import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TodoItem
+import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
 
 private val HeaderColor = Color(0x61, 0xAF, 0xEF)
 private val HelpColor = Color(0x5C, 0x63, 0x70)
-private val DoneColor = Color(0x98, 0xC3, 0x79)
 private val ErrorColor = Color.Red
 
 internal sealed interface InputMode {
     data object Browsing : InputMode
-    data class AddingItem(val buffer: String = "") : InputMode
+    data class EditingItem(
+        val item: TodoItem?,
+        val title: String,
+        val timeout: String,
+        val selectedField: EditorField = EditorField.Title,
+    ) : InputMode
 }
+
+internal enum class EditorField { Title, Timeout }
 
 @Composable
 fun TodoTuiApp(viewModel: TodoListViewModel) {
     val uiState by viewModel.uiState.collectAsState()
-    var selectedIndex by remember { mutableStateOf(0) }
+    var selectedIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf<InputMode>(InputMode.Browsing) }
-
-    val items = uiState.items
+    val items = if (uiState.mode == ScreenMode.MAIN) uiState.mainItems.map { it.item } else uiState.editorItems
     if (selectedIndex > items.lastIndex) selectedIndex = items.lastIndex.coerceAtLeast(0)
 
     Column(
         modifier = Modifier.onTodoKeyEvent(
             mode = mode,
+            screenMode = uiState.mode,
+            selectedItem = items.getOrNull(selectedIndex),
             onModeChange = { mode = it },
             onMove = { delta -> selectedIndex = (selectedIndex + delta).coerceIn(0, items.lastIndex.coerceAtLeast(0)) },
-            onToggle = { items.getOrNull(selectedIndex)?.let(viewModel::toggleDone) },
+            onSuccess = { items.getOrNull(selectedIndex)?.let(viewModel::markSuccess) },
+            onFail = { items.getOrNull(selectedIndex)?.let(viewModel::markFail) },
             onDelete = { items.getOrNull(selectedIndex)?.let { viewModel.deleteItem(it.id) } },
             onSync = viewModel::sync,
-            onAdd = { title -> viewModel.addItem(title) },
+            onSubmitEditor = { item, title, timeout ->
+                val parsed = parseTimeout(timeout) ?: return@onTodoKeyEvent
+                if (item == null) viewModel.addItem(title, parsed.first, parsed.second)
+                else viewModel.updateItem(item, title, parsed.first, parsed.second)
+                mode = InputMode.Browsing
+            },
+            onToggleScreen = {
+                mode = InputMode.Browsing
+                viewModel.setMode(if (uiState.mode == ScreenMode.MAIN) ScreenMode.EDITOR else ScreenMode.MAIN)
+            },
         ),
     ) {
-        Text("Todo — desktop TUI", textStyle = TextStyle.Bold, color = HeaderColor)
+        Text("Todo TUI", textStyle = TextStyle.Bold, color = HeaderColor)
         Spacer(Modifier.height(1))
 
-        if (items.isEmpty()) {
-            Text("No items yet — press 'a' to add one.", color = HelpColor)
+        if (mode is InputMode.EditingItem) {
+            val editing = mode as InputMode.EditingItem
+            renderEditorForm(editing)
+        } else if (items.isEmpty()) {
+            Text(if (uiState.mode == ScreenMode.EDITOR) "No tasks. Press 'a' to add one." else "No tasks.", color = HelpColor)
         } else {
             items.forEachIndexed { index, item ->
-                TodoRow(item, selected = index == selectedIndex)
+                if (uiState.mode == ScreenMode.MAIN) {
+                    val countdown = uiState.mainItems.firstOrNull { it.item.id == item.id }?.countdown.orEmpty()
+                    Text(
+                        "${if (index == selectedIndex) "> " else "  "}${item.title}  $countdown",
+                        textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
+                    )
+                } else {
+                    Text(
+                        "${if (index == selectedIndex) "> " else "  "}${RecurringTaskScheduler.formatEditorTime(item.scheduledTimeMinutes)}  ${item.title}",
+                        textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
+                    )
+                }
             }
         }
 
         Spacer(Modifier.height(1))
-
-        when (val m = mode) {
-            is InputMode.AddingItem -> Text(
-                "New item> ${m.buffer}",
-                textStyle = TextStyle.Italic,
-                color = HeaderColor,
-            )
+        when (val current = mode) {
+            is InputMode.EditingItem -> {
+                val prompt = if (parseTimeout(current.timeout) == null) "Use h:mmam, h:mmpm, or HH:mm" else "Enter saves  Esc cancels"
+                Text(prompt, color = HelpColor, textStyle = TextStyle.Italic)
+            }
             InputMode.Browsing -> Text(
-                "↑/k ↓/j move  Enter/Space toggle  a add  d delete  s sync  q quit",
-                textStyle = TextStyle.Italic,
+                if (uiState.mode == ScreenMode.MAIN) {
+                    "↑/k ↓/j move  e switch  Enter success  f fail  s sync  q quit"
+                } else {
+                    "↑/k ↓/j move  Enter edit  a add  d delete  e switch  s sync  q quit"
+                },
                 color = HelpColor,
+                textStyle = TextStyle.Italic,
             )
         }
-
         uiState.error?.let { Text("Error: $it", textStyle = TextStyle.Bold, color = ErrorColor) }
     }
 }
 
 @Composable
-private fun TodoRow(item: TodoItem, selected: Boolean) {
-    val checkbox = if (item.done) "[x]" else "[ ]"
-    val prefix = if (selected) "> " else "  "
+private fun renderEditorForm(editing: InputMode.EditingItem) {
+    Text(if (editing.item == null) "Add task" else "Edit task", textStyle = TextStyle.Bold, color = HeaderColor)
     Text(
-        "$prefix$checkbox ${item.title}",
-        textStyle = if (selected) TextStyle.Invert else TextStyle.Unspecified,
-        color = if (item.done) DoneColor else Color.Unspecified,
+        "title: ${editing.title}",
+        textStyle = if (editing.selectedField == EditorField.Title) TextStyle.Invert else TextStyle.Unspecified,
     )
+    Text(
+        "timeout: ${editing.timeout}",
+        textStyle = if (editing.selectedField == EditorField.Timeout) TextStyle.Invert else TextStyle.Unspecified,
+    )
+}
+
+internal fun parseTimeout(raw: String): Pair<Int, Int>? {
+    val value = raw.trim().lowercase()
+    val amPm = Regex("""^(\d{1,2}):(\d{2})\s*([ap]m)$""").matchEntire(value)
+    if (amPm != null) {
+        val hour12 = amPm.groupValues[1].toIntOrNull() ?: return null
+        val minute = amPm.groupValues[2].toIntOrNull() ?: return null
+        if (hour12 !in 1..12 || minute !in 0..59) return null
+        val meridiem = amPm.groupValues[3].uppercase()
+        val normalized = hour12 % 12
+        val hour24 = if (meridiem == "PM") normalized + 12 else normalized
+        return hour24 to minute
+    }
+
+    val twentyFourHour = Regex("""^(\d{1,2}):(\d{2})$""").matchEntire(value)
+    if (twentyFourHour != null) {
+        val hour = twentyFourHour.groupValues[1].toIntOrNull() ?: return null
+        val minute = twentyFourHour.groupValues[2].toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return hour to minute
+    }
+
+    return null
 }

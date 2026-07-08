@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 data class TodoItem(
     val id: String,
     val title: String,
-    val notes: String = "",
-    val done: Boolean = false,
+    val scheduledTimeMinutes: Int,
+    val nextDueAt: Long,
     val deleted: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,

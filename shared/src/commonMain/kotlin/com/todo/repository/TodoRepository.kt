@@ -18,6 +18,12 @@ class TodoRepository(private val db: TodoDatabase) {
             .mapToList(Dispatchers.Default)
             .map { rows -> rows.map { it.toDomain() } }
 
+    fun observeEditorItems(): Flow<List<TodoItem>> =
+        db.todoQueries.selectEditorItems()
+            .asFlow()
+            .mapToList(Dispatchers.Default)
+            .map { rows -> rows.map { it.toDomain() } }
+
     suspend fun getById(id: String): TodoItem? = withContext(Dispatchers.Default) {
         db.todoQueries.selectById(id).executeAsOneOrNull()?.toDomain()
     }
@@ -26,8 +32,8 @@ class TodoRepository(private val db: TodoDatabase) {
         db.todoQueries.upsert(
             id = item.id,
             title = item.title,
-            notes = item.notes,
-            done = if (item.done) 1L else 0L,
+            scheduledTimeMinutes = item.scheduledTimeMinutes.toLong(),
+            nextDueAt = item.nextDueAt,
             deleted = if (item.deleted) 1L else 0L,
             createdAt = item.createdAt,
             updatedAt = item.updatedAt,
@@ -62,8 +68,8 @@ class TodoRepository(private val db: TodoDatabase) {
     private fun DbTodoItem.toDomain() = TodoItem(
         id = id,
         title = title,
-        notes = notes,
-        done = done != 0L,
+        scheduledTimeMinutes = scheduledTimeMinutes.toInt(),
+        nextDueAt = nextDueAt,
         deleted = deleted != 0L,
         createdAt = createdAt,
         updatedAt = updatedAt,

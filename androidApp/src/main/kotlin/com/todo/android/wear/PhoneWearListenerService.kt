@@ -10,21 +10,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
-/**
- * Receives commands from the watch (e.g. user toggled an item).
- * Thin wrapper — all logic lives in PhoneSyncCoordinator (testable without GMS).
- */
 class PhoneWearListenerService : WearableListenerService() {
-
     private val coordinator: PhoneSyncCoordinator by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onMessageReceived(event: MessageEvent) {
+        val itemId = String(event.data, Charsets.UTF_8)
         when (event.path) {
-            "/todo/toggle" -> {
-                val itemId = String(event.data, Charsets.UTF_8)
-                scope.launch { coordinator.handleWatchToggle(itemId) }
-            }
+            "/todo/success" -> scope.launch { coordinator.handleWatchSuccess(itemId) }
+            "/todo/fail" -> scope.launch { coordinator.handleWatchFail(itemId) }
         }
     }
 
