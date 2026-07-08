@@ -12,7 +12,8 @@ todo/
 ├── server/        ← Ktor backend + H2/Postgres, REST sync endpoints
 ├── androidApp/    ← Compose phone UI + Wearable Data Layer push implementation
 ├── wearApp/       ← Compose-for-Wear-OS UI + WearableListenerService
-└── desktopApp/    ← Compose Desktop (Linux/Windows)
+├── desktopTui/    ← Mosaic terminal UI (Linux/Windows/macOS) — primary desktop client
+└── desktopApp/    ← Compose Desktop GUI — kept for debugging / non-terminal users
 ```
 
 ### Sync topology
@@ -97,10 +98,21 @@ Run with H2 in-memory for local dev. Switch to Postgres by changing the JDBC URL
 - `wear/impl/WatchDataLayerService.kt` — `WearableListenerService` that receives DataItem pushes from phone; delegates to `WatchDataReceiver.applyItems()`
 - `wear/impl/WearMessageSender.kt` — real `MessageClient.sendMessage` command sender
 
+### `desktopTui`
+
+The primary way to run the app on desktop — a keyboard-driven terminal UI built with [Mosaic](https://github.com/JakeWharton/mosaic) (Jetpack Compose rendered to a terminal instead of a window). Reuses `TodoListViewModel`/`TodoRepository`/Koin wiring from `shared` unchanged.
+
+- `Main.kt` — entry point; wires Koin (`desktopModule` + `sharedModule`), enters/exits the terminal's alternate screen buffer (like `vim`/`nano`)
+- `TodoTuiApp.kt` — the composable UI (list, selection highlight, colors, add/edit input)
+- `onTodoKeyEvent.kt` — keyboard handling (arrows/vim keys to move, Enter/Space to toggle, `a`/`d`/`s`/`q`)
+
+A plain JVM module using Gradle's `application` plugin, **not** Compose Desktop — Mosaic requires a real TTY and does not work via `./gradlew run` or an IDE run button (no pty is allocated). Build a distribution and run the generated script directly in a terminal emulator instead — see "Running" below.
+
 ### `desktopApp`
 
 - Compose Desktop window with task list, add field, sync button
 - `nativeDistributions` configured for `.deb` (Linux now), `.msi` (Windows scaffolding), `.dmg` (macOS scaffolding)
+- Kept alongside `desktopTui` for debugging (visual state inspection) and for users who prefer a simple point-and-click GUI over a terminal
 
 ---
 
@@ -126,7 +138,18 @@ Set `ANDROID_HOME` or add `sdk.dir` to `local.properties` (auto-created on first
 curl http://localhost:8080/health   # {"status":"ok"}
 ```
 
-### Desktop app (Linux)
+### Desktop TUI (recommended)
+
+Mosaic needs a real TTY, so it must be run directly in a terminal emulator — **not** via `./gradlew run` or an IDE run button (both fail with "Unable to run in non-interactive mode.").
+
+```bash
+./gradlew :desktopTui:installDist
+./desktopTui/build/install/desktopTui/bin/desktopTui
+```
+
+Keys: `↑`/`k` `↓`/`j` move · `Enter`/`Space` toggle done · `a` add · `d` delete · `s` sync · `q`/`Escape` quit.
+
+### Desktop app (GUI, Linux)
 
 ```bash
 DISPLAY=:0 ./gradlew :desktopApp:run
