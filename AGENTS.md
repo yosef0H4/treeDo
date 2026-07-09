@@ -4,6 +4,18 @@ Destructive changes are acceptable. Do not spend effort preserving backward comp
 
 When making UI edits for desktop, update both `desktopApp` and `desktopTui` so their behavior stays aligned unless the user explicitly asks for a platform-specific difference.
 
+## Jetpack Compose skill
+
+For Compose UI work, use the shared Compose skill installed at `.agents/skills/compose-expert/`.
+
+Before making Compose architecture, state, layout, performance, navigation, animation, accessibility, or multiplatform UI changes:
+
+- follow `.agents/skills/compose-expert/SKILL.md`
+- consult the matching files under `.agents/skills/compose-expert/references/`
+- check the source-backed references under `.agents/skills/compose-expert/references/source-code/` when an API detail or behavior is unclear
+
+Keep this as the single source of truth for Compose guidance. The generic/open-standard path is canonical. Claude uses the same skill through `.claude/skills/compose-expert`, which links back to `.agents/skills/compose-expert`.
+
 ## Build safety
 
 Never run a full `./gradlew build` or other whole-project aggregate build/lint task in this repo. It has crashed the machine before from resource pressure.
