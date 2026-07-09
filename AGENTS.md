@@ -3,3 +3,49 @@ This app is currently under development.
 Destructive changes are acceptable. Do not spend effort preserving backward compatibility or existing stored task data unless the user explicitly asks for it.
 
 When making UI edits for desktop, update both `desktopApp` and `desktopTui` so their behavior stays aligned unless the user explicitly asks for a platform-specific difference.
+
+## Build safety
+
+Never run a full `./gradlew build` or other whole-project aggregate build/lint task in this repo. It has crashed the machine before from resource pressure.
+
+Always scope Gradle invocations to the smallest task set needed, for example:
+
+- `./gradlew :desktopTui:compileKotlin`
+- `./gradlew :desktopApp:compileKotlinDesktop`
+- `./gradlew :shared:compileKotlinDesktop`
+- `./gradlew :androidApp:compileDebugKotlin`
+
+If a broader build is genuinely needed, ask first or have the user run it.
+
+## Native E2E UI checks
+
+Use the real desktop app as the fast UI test host for Android/Desktop behavior checks.
+
+Recommended verification flow:
+
+1. Run targeted compile/tests first:
+   - `./gradlew :shared:desktopTest`
+   - `./gradlew :desktopApp:compileKotlinDesktop`
+   - `./gradlew :androidApp:compileDebugKotlin`
+   - `./gradlew :desktopTui:compileKotlin`
+2. Run the native desktop visual check:
+   - `./scripts/e2e-desktop.sh`
+3. Review the generated screenshots in `artifacts/e2e/`:
+   - `desktop-main.png`
+   - `desktop-editor.png`
+   - `desktop-editor-bottom.png`
+
+What this E2E flow does:
+
+- seeds an isolated desktop test database
+- launches the real desktop app
+- captures screenshots with Linux-native tooling
+- verifies the current UI shape visually, including editor tree layout
+
+Use this flow when checking things like:
+
+- bottom-anchored editor behavior
+- day root placement and expand/collapse behavior
+- leaf-only main screen behavior
+- settings/hints visibility
+- regressions after shared Android/Desktop UI changes
