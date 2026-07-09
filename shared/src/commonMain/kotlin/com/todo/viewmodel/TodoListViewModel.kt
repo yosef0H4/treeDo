@@ -26,7 +26,6 @@ data class MainTaskUi(
 data class UiState(
     val mainItems: List<MainTaskUi> = emptyList(),
     val editorItems: List<TodoItem> = emptyList(),
-    val endOfDayMinutes: Int = TodoRepository.DEFAULT_END_OF_DAY_MINUTES,
     val mode: ScreenMode = ScreenMode.MAIN,
     val loading: Boolean = false,
     val error: String? = null,
@@ -37,34 +36,12 @@ class TodoListViewModel(
     private val syncEngine: Syncer,
 ) : ViewModel() {
     private val mode = kotlinx.coroutines.flow.MutableStateFlow(ScreenMode.MAIN)
-    private val endOfDayMinutes = kotlinx.coroutines.flow.MutableStateFlow(TodoRepository.DEFAULT_END_OF_DAY_MINUTES)
 
-    val uiState: StateFlow<UiState> = combine(repo.observeAll(), repo.observeEditorItems(), mode, endOfDayMinutes) { mainItems, editorItems, mode, endOfDay ->
+    val uiState: StateFlow<UiState> = combine(repo.observeAll(), repo.observeEditorItems(), mode) { mainItems, editorItems, mode ->
         val now = Clock.System.now().toEpochMilliseconds()
-        val sortedMainItems = mainItems.sortedWith(
-            compareBy<TodoItem> {
-                RecurringTaskScheduler.logicalDeadline(
-                    dueAtMillis = it.nextDueAt,
-                    scheduledTimeMinutes = it.scheduledTimeMinutes,
-                    endOfDayMinutes = endOfDay,
-                    nowMillis = now,
-                ).logicalDayOffset
-            }.thenBy { it.nextDueAt }
-        )
         UiState(
-            mainItems = sortedMainItems.map {
-                MainTaskUi(
-                    it,
-                    RecurringTaskScheduler.formatCountdown(
-                        dueAtMillis = it.nextDueAt,
-                        scheduledTimeMinutes = it.scheduledTimeMinutes,
-                        endOfDayMinutes = endOfDay,
-                        nowMillis = now,
-                    ),
-                )
-            },
+            mainItems = mainItems.map { MainTaskUi(it, RecurringTaskScheduler.formatCountdown(it.nextDueAt, now)) },
             editorItems = editorItems,
-            endOfDayMinutes = endOfDay,
             mode = mode,
         )
     }
@@ -72,7 +49,6 @@ class TodoListViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
 
     init {
-        loadSettings()
         refreshOverdueTasks()
     }
 
@@ -90,7 +66,7 @@ class TodoListViewModel(
                     id = uuid4().toString(),
                     title = title.trim(),
                     scheduledTimeMinutes = scheduledTimeMinutes,
-                    nextDueAt = RecurringTaskScheduler.nextDueAt(scheduledTimeMinutes, endOfDayMinutes.value, now),
+                    nextDueAt = RecurringTaskScheduler.nextDueAt(scheduledTimeMinutes, now),
                     createdAt = now,
                     updatedAt = now,
                 )
@@ -107,18 +83,10 @@ class TodoListViewModel(
                 item.copy(
                     title = title.trim(),
                     scheduledTimeMinutes = scheduledTimeMinutes,
-                    nextDueAt = RecurringTaskScheduler.nextDueAt(scheduledTimeMinutes, endOfDayMinutes.value, now),
+                    nextDueAt = RecurringTaskScheduler.nextDueAt(scheduledTimeMinutes, now),
                     updatedAt = now,
                 )
             )
-        }
-    }
-
-    fun updateEndOfDay(hour: Int, minute: Int) {
-        val minutesValue = RecurringTaskScheduler.minutesFromHourMinute(hour, minute)
-        viewModelScope.launch {
-            repo.setEndOfDayMinutes(minutesValue)
-            endOfDayMinutes.value = minutesValue
         }
     }
 
@@ -164,12 +132,6 @@ class TodoListViewModel(
         refreshOverdueTasks()
         viewModelScope.launch {
             runCatching { syncEngine.sync() }
-        }
-    }
-
-    private fun loadSettings() {
-        viewModelScope.launch {
-            endOfDayMinutes.value = repo.getEndOfDayMinutes()
         }
     }
 }
