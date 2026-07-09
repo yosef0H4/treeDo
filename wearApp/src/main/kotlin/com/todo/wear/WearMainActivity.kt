@@ -15,6 +15,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.material.Button
@@ -24,9 +27,6 @@ import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.todo.sync.WatchActionHandler
 import com.todo.viewmodel.TodoListViewModel
 import kotlinx.coroutines.launch
@@ -48,9 +48,7 @@ fun WearTodoApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            viewModel.sync()
-        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) { viewModel.sync() }
     }
 
     MaterialTheme {
@@ -63,17 +61,24 @@ fun WearTodoApp(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 item { ListHeader { Text("Tasks") } }
-                items(uiState.mainItems, key = { it.item.id }) { uiItem ->
+                item {
+                    val current = uiState.mainItems.first()
                     Chip(
                         modifier = Modifier.fillMaxSize(),
-                        onClick = { scope.launch { actionHandler.markSuccess(uiItem.item) } },
+                        onClick = { scope.launch { actionHandler.markSuccess(current.item) } },
                         colors = ChipDefaults.primaryChipColors(),
-                        label = { Text(uiItem.item.title, maxLines = 2) },
-                        secondaryLabel = { Text(uiItem.countdown) },
+                        label = { Text(current.item.title, maxLines = 2) },
+                        secondaryLabel = { Text(current.countdown) },
                     )
-                    Button(onClick = { scope.launch { actionHandler.markFail(uiItem.item) } }) {
-                        Text("Fail")
-                    }
+                }
+                item {
+                    Button(onClick = { scope.launch { actionHandler.markFail(uiState.mainItems.first().item) } }) { Text(">> Skip") }
+            }
+                item {
+                    Text(uiState.rankProgress.rank.name.replace('_', ' '), style = MaterialTheme.typography.caption2)
+                }
+                item {
+                    CircularProgressIndicator(progress = uiState.rankProgress.progress)
                 }
             }
         }

@@ -3,6 +3,7 @@ CREATE TABLE TodoItem (
     title TEXT NOT NULL,
     scheduledTimeMinutes INTEGER NOT NULL,
     nextDueAt INTEGER NOT NULL,
+    rarity TEXT NOT NULL DEFAULT 'RARE',
     deleted INTEGER NOT NULL DEFAULT 0,
     createdAt INTEGER NOT NULL,
     updatedAt INTEGER NOT NULL,
@@ -24,8 +25,8 @@ selectById:
 SELECT * FROM TodoItem WHERE id = ?;
 
 upsert:
-INSERT OR REPLACE INTO TodoItem(id, title, scheduledTimeMinutes, nextDueAt, deleted, createdAt, updatedAt, syncedAt)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO TodoItem(id, title, scheduledTimeMinutes, nextDueAt, rarity, deleted, createdAt, updatedAt, syncedAt)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 deleteById:
 UPDATE TodoItem SET deleted = 1, updatedAt = ? WHERE id = ?;

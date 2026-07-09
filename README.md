@@ -1,6 +1,6 @@
 # KMP Todo
 
-A cross-platform to-do list app built with **Kotlin Multiplatform** and **Compose Multiplatform**. Runs on Android (phone), Wear OS (watch), and Desktop (Linux / Windows). All three clients share business logic through a common `shared` module and sync their data through a self-hosted **Ktor** backend.
+A cross-platform recurring task app built with **Kotlin Multiplatform** and **Compose Multiplatform**. It runs on Android, Wear OS, a desktop GUI, and a desktop TUI. Tasks use absolute daily deadlines, reset to the next day after success or failure, and feed a rank/MMR system with configurable difficulty.
 
 ---
 
@@ -52,17 +52,7 @@ Android  ──── Ktor REST ────┤  server (Ktor + Postgres/H2)
 
 ### `shared`
 
-Contains everything that runs on all platforms:
-
-- `model/TodoItem.kt` — the domain model (`@Serializable`)
-- `repository/TodoRepository.kt` — CRUD and sync-cursor helpers over SQLDelight
-- `sync/SyncEngine.kt` — push pending items, pull from server cursor, merge LWW
-- `sync/PhoneSyncCoordinator.kt` — wraps `SyncEngine` + pushes to watch after each sync
-- `sync/WatchDataReceiver.kt` — applies items pushed by phone into the watch's local DB
-- `sync/WatchActionHandler.kt` — handles watch user actions (toggle), sends command to phone
-- `viewmodel/TodoListViewModel.kt` — `StateFlow<UiState>` consumed by all three UIs
-- `wear/WearDataPusher.kt` — interface for phone→watch DataClient push
-- `wear/WatchCommandSender.kt` — interface for watch→phone MessageClient send
+Contains the cross-platform task model, recurring scheduling, ranking/MMR rules, SQLDelight persistence, sync, and the shared `TodoListViewModel`.
 
 Platform-specific source sets in `shared`:
 
@@ -73,23 +63,26 @@ Platform-specific source sets in `shared`:
 
 ### `server`
 
-Ktor (Netty) + Exposed + H2 (dev) / Postgres (prod).
+Ktor (Netty) + Exposed + H2 (dev) / Postgres (prod). It syncs tasks, ranking profile, and app settings.
 
 | Endpoint | Description |
 |---|---|
-| `POST /sync/push` | Upsert a batch of items; LWW on `updatedAt` |
-| `GET /sync/pull?since=<ts>` | Return items changed after `since` timestamp |
+| `POST /sync/push` | Upsert tasks plus ranking profile/settings; LWW on `updatedAt` |
+| `GET /sync/pull?since=<ts>` | Return changed tasks plus current profile/settings |
 | `GET /health` | Liveness check |
 
 Run with H2 in-memory for local dev. Switch to Postgres by changing the JDBC URL in `Main.kt`.
 
 ### `androidApp`
 
-- `MainActivity` — phone Compose UI (list, add, toggle, delete, sync button)
-- `TodoApplication` — Koin setup; loads `phoneWearModule` which wires `AndroidWearDataPusher`
-- `wear/AndroidWearDataPusher.kt` — real `DataClient.putDataItem` push to watch
-- `wear/PhoneWearListenerService.kt` — `WearableListenerService` that receives toggle messages from watch; delegates to `PhoneSyncCoordinator.handleWatchToggle()`
-- `SyncWorker.kt` — WorkManager periodic background sync
+Compose phone UI with:
+
+- main screen limited to the 4 most urgent tasks
+- editor screen for creating and editing tasks
+- native time picker using AM/PM
+- rarity selection
+- rank progress header
+- settings dialog for rank target MMR
 
 ### `wearApp`
 
@@ -100,19 +93,24 @@ Run with H2 in-memory for local dev. Switch to Postgres by changing the JDBC URL
 
 ### `desktopTui`
 
-The primary way to run the app on desktop — a keyboard-driven terminal UI built with [Mosaic](https://github.com/JakeWharton/mosaic) (Jetpack Compose rendered to a terminal instead of a window). Reuses `TodoListViewModel`/`TodoRepository`/Koin wiring from `shared` unchanged.
+A keyboard-driven terminal UI built with [Mosaic](https://github.com/JakeWharton/mosaic). It stays aligned with the desktop GUI:
 
-- `Main.kt` — entry point; wires Koin (`desktopModule` + `sharedModule`), enters/exits the terminal's alternate screen buffer (like `vim`/`nano`)
-- `TodoTuiApp.kt` — the composable UI (list, selection highlight, colors, add/edit input)
-- `onTodoKeyEvent.kt` — keyboard handling (arrows/vim keys to move, Enter/Space to toggle, `a`/`d`/`s`/`q`)
+- main screen limited to the 4 most urgent tasks
+- editor screen with title, timeout, and rarity
+- visible rank/progress header
+- settings screen for rank target MMR
+- task success, skip, sync, add, edit, and delete flows
 
 A plain JVM module using Gradle's `application` plugin, **not** Compose Desktop — Mosaic requires a real TTY and does not work via `./gradlew run` or an IDE run button (no pty is allocated). Build a distribution and run the generated script directly in a terminal emulator instead — see "Running" below.
 
 ### `desktopApp`
 
-- Compose Desktop window with task list, add field, sync button
-- `nativeDistributions` configured for `.deb` (Linux now), `.msi` (Windows scaffolding), `.dmg` (macOS scaffolding)
-- Kept alongside `desktopTui` for debugging (visual state inspection) and for users who prefer a simple point-and-click GUI over a terminal
+Compose Desktop GUI with the same two-screen model as the TUI:
+
+- main screen limited to the 4 most urgent tasks
+- editor screen for add/edit
+- rank/MMR header
+- settings dialog for rank target MMR
 
 ---
 
@@ -147,7 +145,18 @@ Mosaic needs a real TTY, so it must be run directly in a terminal emulator — *
 ./desktopTui/build/install/desktopTui/bin/desktopTui
 ```
 
-Keys: `↑`/`k` `↓`/`j` move · `Enter`/`Space` toggle done · `a` add · `d` delete · `s` sync · `q`/`Escape` quit.
+Or use the wrapper that rebuilds and launches the current TUI in the same terminal:
+
+```bash
+./scripts/run-tui.sh
+```
+
+Keys:
+
+- main screen: `↑`/`k` and `↓`/`j` move, `Enter` success, `f` skip, `g` settings, `e` editor/main switch, `s` sync, `q` quit
+- editor screen: `a` add, `Enter` edit selected task, `d` delete, `g` settings
+- editor form: `↑`/`↓` switch fields, timeout accepts `h:mmam`, `h:mmpm`, or `HH:mm`
+- rarity field: `j`/`l`/`n` next rarity, `k`/`h`/`p` previous rarity
 
 ### Desktop app (GUI, Linux)
 
@@ -200,12 +209,35 @@ All tests run on the JVM — **no emulator, no physical device required**.
 
 | Test class | What it proves |
 |---|---|
-| `RepositoryTest` | CRUD, soft-delete tombstones, LWW upsert, sync cursor |
-| `SyncEngineTest` | Push/pull with `MockEngine`, LWW conflict resolution |
+| `RepositoryTest` | CRUD, tombstones, profile/settings persistence, sync cursor |
+| `SyncEngineTest` | Push/pull with `MockEngine`, task/profile/settings merge |
 | `PhoneSyncCoordinatorTest` | Server sync + watch push coordination, toggle handling, tombstone propagation |
 | `WatchSyncTest` | Watch item receive, phone-push → watch-apply → watch-toggle → phone-handle round trip |
+| `RankingSystemTest` | Weighted task points, rank movement, configurable target MMR |
 | `SyncTest` (server) | REST endpoints: push/pull round trip, LWW on server, tombstones |
 | `E2ESyncTest` (server) | In-process Ktor server + two shared clients; edit on A appears on B after sync |
+
+---
+
+## Gameplay Model
+
+- Every task has an absolute daily deadline.
+- If you create a task with a time that has already passed today, it schedules for tomorrow.
+- Success moves that task to the same time on the next day.
+- Timeout failure also moves it to the next day, but applies a larger MMR penalty.
+- Manual skip applies half of the normal failure penalty.
+- Only the 4 nearest tasks appear on the main screen.
+- Each task has a rarity: `Common`, `Uncommon`, `Rare`, `Epic`, `Legend`, `Mythic`.
+- Task points are split dynamically from a shared pool of `2000` based on active task rarity weights.
+- The rank target MMR defaults to `12000` and can be changed in settings.
+
+## Debugging
+
+To wipe local databases during development:
+
+```bash
+./scripts/nuke-db.sh
+```
 
 ### How we test without emulators
 

@@ -30,7 +30,7 @@ private fun hasRecurringTaskSchema(dbPath: String): Boolean {
                         while (resultSet.next()) {
                             add(resultSet.getString("name"))
                         }
-                    }.containsAll(setOf("scheduledTimeMinutes", "nextDueAt"))
+                    }.containsAll(setOf("scheduledTimeMinutes", "nextDueAt", "rarity"))
                 }
             }
         }

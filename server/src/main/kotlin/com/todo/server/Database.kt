@@ -11,16 +11,32 @@ object TodoTable : IdTable<String>("todo_item") {
     val title = varchar("title", 500)
     val scheduledTimeMinutes = integer("scheduled_time_minutes")
     val nextDueAt = long("next_due_at")
+    val rarity = varchar("rarity", 32).default("RARE")
     val deleted = bool("deleted").default(false)
     val createdAt = long("created_at")
     val updatedAt = long("updated_at")
     val syncedAt = long("synced_at").nullable()
 }
 
+object ProfileTable : IdTable<String>("ranking_profile") {
+    override val id = varchar("id", 32).entityId()
+    override val primaryKey = PrimaryKey(id)
+    val rank = varchar("rank", 32)
+    val rankMmr = integer("rank_mmr")
+    val updatedAt = long("updated_at")
+}
+
+object SettingsTable : IdTable<String>("app_settings") {
+    override val id = varchar("id", 32).entityId()
+    override val primaryKey = PrimaryKey(id)
+    val rankTargetMmr = integer("rank_target_mmr")
+    val updatedAt = long("updated_at")
+}
+
 fun initDatabase(url: String = "jdbc:h2:mem:todo;DB_CLOSE_DELAY=-1") {
     Database.connect(url, driver = "org.h2.Driver")
     transaction {
-        SchemaUtils.drop(TodoTable)
-        SchemaUtils.create(TodoTable)
+        SchemaUtils.drop(TodoTable, ProfileTable, SettingsTable)
+        SchemaUtils.create(TodoTable, ProfileTable, SettingsTable)
     }
 }

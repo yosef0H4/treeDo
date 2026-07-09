@@ -4,11 +4,46 @@ import kotlin.time.Clock
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class TaskRarity(val weight: Int) {
+    COMMON(0),
+    UNCOMMON(1),
+    RARE(2),
+    EPIC(3),
+    LEGEND(4),
+    MYTHIC(5),
+}
+
+@Serializable
+enum class Rank(val negativeMultiplier: Int, val positiveMultiplier: Int) {
+    BRONZE(0, 6),
+    SILVER(1, 5),
+    GOLD(2, 4),
+    PLATINUM(3, 3),
+    DIAMOND(4, 2),
+    MASTER(5, 1),
+    GRAND_MASTER(6, 0),
+}
+
+@Serializable
+data class RankingProfile(
+    val rank: Rank = Rank.BRONZE,
+    val rankMmr: Int = 0,
+    val updatedAt: Long = Clock.System.now().toEpochMilliseconds(),
+)
+
+@Serializable
+data class AppSettings(
+    val rankTargetMmr: Int = 12_000,
+    val updatedAt: Long = 0L,
+)
+
+@Serializable
 data class TodoItem(
     val id: String,
     val title: String,
     val scheduledTimeMinutes: Int,
     val nextDueAt: Long,
+    val rarity: TaskRarity = TaskRarity.RARE,
     val deleted: Boolean = false,
     val createdAt: Long = Clock.System.now().toEpochMilliseconds(),
     val updatedAt: Long = Clock.System.now().toEpochMilliseconds(),
@@ -16,7 +51,16 @@ data class TodoItem(
 )
 
 @Serializable
-data class SyncPushRequest(val items: List<TodoItem>)
+data class SyncPushRequest(
+    val items: List<TodoItem>,
+    val profile: RankingProfile? = null,
+    val settings: AppSettings? = null,
+)
 
 @Serializable
-data class SyncPullResponse(val items: List<TodoItem>, val serverTime: Long)
+data class SyncPullResponse(
+    val items: List<TodoItem>,
+    val profile: RankingProfile? = null,
+    val settings: AppSettings? = null,
+    val serverTime: Long,
+)

@@ -26,11 +26,13 @@ class SyncEngine(
 
     private suspend fun push() {
         val pending = repo.pendingSync()
-        if (pending.isEmpty()) return
+        val profile = repo.getProfile()
+        val settings = repo.getSettings()
+        if (pending.isEmpty() && profile.updatedAt == 0L && settings.updatedAt == 0L) return
         val now = Clock.System.now().toEpochMilliseconds()
         client.post("$baseUrl/sync/push") {
             contentType(ContentType.Application.Json)
-            setBody(SyncPushRequest(pending))
+            setBody(SyncPushRequest(pending, profile, settings))
         }
         pending.forEach { repo.markSynced(it.id, now) }
     }
@@ -45,6 +47,18 @@ class SyncEngine(
             // Last-write-wins: keep whichever has the larger updatedAt
             if (local == null || remote.updatedAt > local.updatedAt) {
                 repo.upsert(remote.copy(syncedAt = response.serverTime))
+            }
+        }
+        response.profile?.let { remoteProfile ->
+            val localProfile = repo.getProfile()
+            if (remoteProfile.updatedAt > localProfile.updatedAt) {
+                repo.setProfile(remoteProfile)
+            }
+        }
+        response.settings?.let { remoteSettings ->
+            val localSettings = repo.getSettings()
+            if (remoteSettings.updatedAt > localSettings.updatedAt) {
+                repo.setSettings(remoteSettings)
             }
         }
         repo.setSyncCursor(response.serverTime)
