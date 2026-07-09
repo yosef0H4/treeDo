@@ -3,7 +3,7 @@ package com.todo.sync
 import com.todo.model.SyncPullResponse
 import com.todo.model.SyncPushRequest
 import com.todo.model.TodoItem
-import com.todo.repository.TodoRepository
+import com.todo.repository.TodoStore
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -15,7 +15,7 @@ import io.ktor.http.contentType
 import kotlin.time.Clock
 
 class SyncEngine(
-    private val repo: TodoRepository,
+    private val repo: TodoStore,
     private val client: HttpClient,
     private val baseUrl: String,
 ) : Syncer {

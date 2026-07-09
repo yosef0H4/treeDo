@@ -4,6 +4,7 @@ import android.app.TimePickerDialog
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,15 +17,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,7 +41,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +49,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.todo.model.AppHints
+import com.todo.model.DAY_ROOT_ID
+import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
@@ -65,11 +68,12 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class EditorDialogState(
+    val parentId: String?,
     val item: TodoItem?,
     val title: String,
-    val hour: Int,
-    val minute: Int,
-    val rarity: TaskRarity,
+    val kind: NodeKind,
+    val explicitMinutes: Int?,
+    val explicitRarity: TaskRarity?,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,13 +97,6 @@ fun TodoScreen(viewModel: TodoListViewModel = koinViewModel()) {
                     }
                 }
             )
-        },
-        floatingActionButton = {
-            if (uiState.mode == ScreenMode.EDITOR) {
-                FloatingActionButton(onClick = {
-                    dialogState = EditorDialogState(null, "", 7, 0, TaskRarity.RARE)
-                }) { Icon(Icons.Default.Add, "Add task") }
-            }
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -133,22 +130,43 @@ fun TodoScreen(viewModel: TodoListViewModel = koinViewModel()) {
                 LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(uiState.editorItems, key = { it.item.id }) { row ->
                         ListItem(
-                            headlineContent = { Text(row.item.title) },
+                            modifier = Modifier.padding(start = (row.depth * 20).dp),
+                            headlineContent = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    if (row.canExpand) {
+                                        IconButton(onClick = { viewModel.toggleExpanded(row.item.id) }) {
+                                            Icon(if (row.item.isExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight, "Expand")
+                                        }
+                                    }
+                                    Text(
+                                        row.item.title,
+                                        modifier = Modifier.weight(1f).clickable {
+                                            if (row.canExpand) viewModel.toggleExpanded(row.item.id)
+                                        },
+                                    )
+                                }
+                            },
                             supportingContent = {
-                                Text("${RecurringTaskScheduler.formatEditorTime(row.item.scheduledTimeMinutes)} • ${row.basePoints} pts • ${row.rarityLabel}", color = rarityColor(row.rarityToken))
+                                Text(
+                                    "${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)} • ${row.basePoints} pts • ${row.rarityLabel}",
+                                    color = rarityColor(row.rarityToken),
+                                )
                             },
                             trailingContent = {
                                 Row {
                                     IconButton(onClick = {
+                                        dialogState = EditorDialogState(row.item.id, null, "", NodeKind.TASK, null, null)
+                                    }) { Icon(Icons.Default.Add, "Add child") }
+                                    IconButton(onClick = {
                                         dialogState = EditorDialogState(
+                                            row.item.parentId,
                                             row.item,
                                             row.item.title,
-                                            row.item.scheduledTimeMinutes / 60,
-                                            row.item.scheduledTimeMinutes % 60,
-                                            row.item.rarity,
+                                            row.item.kind,
+                                            row.item.explicitScheduledTimeMinutes,
+                                            row.item.explicitRarity,
                                         )
-                                    }) { Icon(Icons.Default.Edit, "Edit task") }
-                                    IconButton(onClick = { viewModel.deleteItem(row.item.id) }) { Icon(Icons.Default.Delete, "Delete task") }
+                                    }) { Icon(Icons.Default.Edit, "Edit item") }
                                 }
                             }
                         )
@@ -163,9 +181,13 @@ fun TodoScreen(viewModel: TodoListViewModel = koinViewModel()) {
         TaskDialog(
             state = state,
             onDismiss = { dialogState = null },
-            onConfirm = { item, title, hour, minute, rarity ->
-                if (item == null) viewModel.addItem(title, hour, minute, rarity)
-                else viewModel.updateItem(item, title, hour, minute, rarity)
+            onDelete = { item ->
+                item?.let { viewModel.deleteItem(it.id) }
+                dialogState = null
+            },
+            onConfirm = { parentId, item, title, kind, explicitMinutes, explicitRarity ->
+                if (item == null) viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, explicitMinutes, explicitRarity)
+                else viewModel.updateItem(item, title, kind, explicitMinutes, explicitRarity)
                 dialogState = null
             },
         )
@@ -198,33 +220,51 @@ private fun RankHeader(rank: String, progress: Float, mmrRemaining: Int) {
 private fun TaskDialog(
     state: EditorDialogState,
     onDismiss: () -> Unit,
-    onConfirm: (TodoItem?, String, Int, Int, TaskRarity) -> Unit,
+    onDelete: (TodoItem?) -> Unit,
+    onConfirm: (String?, TodoItem?, String, NodeKind, Int?, TaskRarity?) -> Unit,
 ) {
     val context = LocalContext.current
     var title by remember(state) { mutableStateOf(state.title) }
-    var hour by remember(state) { mutableIntStateOf(state.hour) }
-    var minute by remember(state) { mutableIntStateOf(state.minute) }
-    var rarity by remember(state) { mutableStateOf(state.rarity) }
+    var kind by remember(state) { mutableStateOf(state.kind) }
+    var explicitMinutes by remember(state) { mutableStateOf(state.explicitMinutes) }
+    var rarity by remember(state) { mutableStateOf(state.explicitRarity) }
+    val isRoot = state.item?.id == DAY_ROOT_ID
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (state.item == null) "Add task" else "Edit task") },
+        title = { Text(if (state.item == null) "Add item" else "Edit item") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Task name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Name") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !isRoot)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = kind == NodeKind.TASK, onClick = { if (!isRoot) kind = NodeKind.TASK }, label = { Text("Task") }, enabled = !isRoot)
+                    FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot)
+                }
                 OutlinedButton(
                     onClick = {
-                        TimePickerDialog(context, { _, h, m -> hour = h; minute = m }, hour, minute, false).show()
+                        val initial = explicitMinutes ?: (7 * 60)
+                        TimePickerDialog(context, { _, h, m -> explicitMinutes = h * 60 + m }, initial / 60, initial % 60, false).show()
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(RecurringTaskScheduler.formatEditorTime(hour * 60 + minute))
+                    Text(explicitMinutes?.let(RecurringTaskScheduler::formatEditorTime) ?: "No timeout")
                 }
-                RarityPicker(selected = rarity, onSelect = { rarity = it })
+                if (!isRoot && explicitMinutes != null) {
+                    TextButton(onClick = { explicitMinutes = null }) { Text("Clear timeout") }
+                }
+                RarityPicker(selected = rarity, isRoot = isRoot, onSelect = {
+                    rarity = if (rarity == it && !isRoot) null else it
+                })
+                if (!isRoot) {
+                    TextButton(onClick = { onDelete(state.item) }, enabled = state.item != null) { Text("Delete") }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(state.item, title, hour, minute, rarity) }, enabled = title.isNotBlank()) {
+            TextButton(
+                onClick = { onConfirm(state.parentId, state.item, if (isRoot) state.item.title else title, kind, explicitMinutes, rarity) },
+                enabled = (title.isNotBlank() || isRoot) && (explicitMinutes != null || isRoot),
+            ) {
                 Text(if (state.item == null) "Add" else "Save")
             }
         },
@@ -233,15 +273,18 @@ private fun TaskDialog(
 }
 
 @Composable
-private fun RarityPicker(selected: TaskRarity, onSelect: (TaskRarity) -> Unit) {
+private fun RarityPicker(selected: TaskRarity?, isRoot: Boolean, onSelect: (TaskRarity) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Rarity")
         TaskRarity.entries.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach {
-                    FilterChip(selected = selected == it, onClick = { onSelect(it) }, label = { Text(RankingSystem.rarityLabel(it)) })
+                    FilterChip(selected = selected == it, onClick = { onSelect(it) }, label = { Text(RankingSystem.rarityLabel(it)) }, enabled = true)
                 }
             }
+        }
+        if (!isRoot && selected != null) {
+            TextButton(onClick = { onSelect(selected) }) { Text("Clear rarity") }
         }
     }
 }
@@ -249,6 +292,7 @@ private fun RarityPicker(selected: TaskRarity, onSelect: (TaskRarity) -> Unit) {
 @Composable
 private fun SettingsDialog(rankTargetMmr: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
     var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
+    var hintsOpen by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
@@ -256,12 +300,30 @@ private fun SettingsDialog(rankTargetMmr: Int, onDismiss: () -> Unit, onSave: (I
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Rank target MMR")
                 OutlinedTextField(value = value, onValueChange = { value = it.filter(Char::isDigit) }, singleLine = true, label = { Text("Target") })
+                OutlinedButton(onClick = { hintsOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("Hints") }
             }
         },
         confirmButton = {
             TextButton(onClick = { value.toIntOrNull()?.let(onSave) }, enabled = value.toIntOrNull() != null) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (hintsOpen) {
+        HintsDialog(onDismiss = { hintsOpen = false })
+    }
+}
+
+@Composable
+private fun HintsDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Hints") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppHints.all.forEach { Text("\u2022 $it") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
 

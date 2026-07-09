@@ -4,17 +4,23 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import com.todo.db.TodoDatabase
 import com.todo.db.TodoItem as DbTodoItem
-import com.todo.model.Rank
 import com.todo.model.AppSettings
+import com.todo.model.DAY_ROOT_ID
+import com.todo.model.DAY_ROOT_TITLE
+import com.todo.model.DEFAULT_RANK_TARGET_MMR
+import com.todo.model.NodeKind
+import com.todo.model.Rank
 import com.todo.model.RankingProfile
 import com.todo.model.TaskRarity
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
 
-class TodoRepository(private val db: TodoDatabase) {
+class TodoRepository(private val db: TodoDatabase) : TodoStore {
     companion object {
         private const val PROFILE_RANK_KEY = "profile_rank"
         private const val PROFILE_MMR_KEY = "profile_mmr"
@@ -23,61 +29,61 @@ class TodoRepository(private val db: TodoDatabase) {
         private const val SETTINGS_UPDATED_AT_KEY = "settings_updated_at"
     }
 
-    fun observeAll(): Flow<List<TodoItem>> =
-        db.todoQueries.selectAll()
+    override fun observeItems(): Flow<List<TodoItem>> =
+        db.todoQueries.selectActiveItems()
             .asFlow()
             .mapToList(Dispatchers.Default)
-            .map { rows -> rows.map { it.toDomain() } }
+            .map { rows -> TaskTree.ensureDayRoot(rows.map { it.toDomain() }) }
 
-    fun observeEditorItems(): Flow<List<TodoItem>> =
-        db.todoQueries.selectEditorItems()
-            .asFlow()
-            .mapToList(Dispatchers.Default)
-            .map { rows -> rows.map { it.toDomain() } }
-
-    suspend fun getById(id: String): TodoItem? = withContext(Dispatchers.Default) {
+    override suspend fun getById(id: String): TodoItem? = withContext(Dispatchers.Default) {
         db.todoQueries.selectById(id).executeAsOneOrNull()?.toDomain()
     }
 
-    suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
-        db.todoQueries.upsert(
-            id = item.id,
-            title = item.title,
-            scheduledTimeMinutes = item.scheduledTimeMinutes.toLong(),
-            nextDueAt = item.nextDueAt,
-            rarity = item.rarity.name,
-            deleted = if (item.deleted) 1L else 0L,
-            createdAt = item.createdAt,
-            updatedAt = item.updatedAt,
-            syncedAt = item.syncedAt,
-        )
+    override suspend fun replaceAll(items: List<TodoItem>) = withContext(Dispatchers.Default) {
+        items.forEach { upsertRaw(it) }
     }
 
-    suspend fun softDelete(id: String, now: Long) = withContext(Dispatchers.Default) {
-        db.todoQueries.deleteById(now, id)
+    override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
+        val current = TaskTree.ensureDayRoot(getAllItems())
+        val merged = current.filterNot { it.id == item.id } + item
+        val recomputed = TaskTree.recompute(merged)
+        recomputed.forEach { upsertRaw(it) }
     }
 
-    suspend fun getAllItems(): List<TodoItem> = withContext(Dispatchers.Default) {
+    override suspend fun softDeleteSubtree(id: String, now: Long) = withContext(Dispatchers.Default) {
+        val current = TaskTree.ensureDayRoot(getAllItems())
+        val ids = TaskTree.subtreeIds(current, id)
+        current.forEach { item ->
+            if (item.id in ids) {
+                upsertRaw(item.copy(deleted = true, updatedAt = now))
+            }
+        }
+        val parentId = current.firstOrNull { it.id == id }?.parentId
+        val survivors = current.filter { it.id !in ids }.map { if (it.id == parentId) it.copy(updatedAt = now) else it }
+        TaskTree.recompute(survivors).forEach { upsertRaw(it) }
+    }
+
+    override suspend fun getAllItems(): List<TodoItem> = withContext(Dispatchers.Default) {
         db.todoQueries.selectAllIncludingDeleted().executeAsList().map { it.toDomain() }
     }
 
-    suspend fun pendingSync(): List<TodoItem> = withContext(Dispatchers.Default) {
+    override suspend fun pendingSync(): List<TodoItem> = withContext(Dispatchers.Default) {
         db.todoQueries.pendingSync().executeAsList().map { it.toDomain() }
     }
 
-    suspend fun markSynced(id: String, at: Long) = withContext(Dispatchers.Default) {
+    override suspend fun markSynced(id: String, at: Long): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.markSynced(at, id)
     }
 
-    suspend fun getSyncCursor(): Long? = withContext(Dispatchers.Default) {
+    override suspend fun getSyncCursor(): Long? = withContext(Dispatchers.Default) {
         db.todoQueries.getSyncMeta("last_pulled_at").executeAsOneOrNull()?.toLongOrNull()
     }
 
-    suspend fun setSyncCursor(ts: Long) = withContext(Dispatchers.Default) {
+    override suspend fun setSyncCursor(ts: Long): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta("last_pulled_at", ts.toString())
     }
 
-    suspend fun getProfile(): RankingProfile = withContext(Dispatchers.Default) {
+    override suspend fun getProfile(): RankingProfile = withContext(Dispatchers.Default) {
         val rank = db.todoQueries.getSyncMeta(PROFILE_RANK_KEY).executeAsOneOrNull()?.let {
             runCatching { Rank.valueOf(it) }.getOrNull()
         } ?: Rank.BRONZE
@@ -86,30 +92,61 @@ class TodoRepository(private val db: TodoDatabase) {
         RankingProfile(rank = rank, rankMmr = mmr, updatedAt = updatedAt)
     }
 
-    suspend fun setProfile(profile: RankingProfile) = withContext(Dispatchers.Default) {
+    override suspend fun setProfile(profile: RankingProfile): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta(PROFILE_RANK_KEY, profile.rank.name)
         db.todoQueries.upsertSyncMeta(PROFILE_MMR_KEY, profile.rankMmr.toString())
         db.todoQueries.upsertSyncMeta(PROFILE_UPDATED_AT_KEY, profile.updatedAt.toString())
     }
 
-    suspend fun getSettings(): AppSettings = withContext(Dispatchers.Default) {
+    override suspend fun getSettings(): AppSettings = withContext(Dispatchers.Default) {
         val rankTarget = db.todoQueries.getSyncMeta(SETTINGS_RANK_TARGET_KEY).executeAsOneOrNull()?.toIntOrNull()
-            ?: com.todo.model.DEFAULT_RANK_TARGET_MMR
+            ?: DEFAULT_RANK_TARGET_MMR
         val updatedAt = db.todoQueries.getSyncMeta(SETTINGS_UPDATED_AT_KEY).executeAsOneOrNull()?.toLongOrNull() ?: 0L
         AppSettings(rankTargetMmr = rankTarget, updatedAt = updatedAt)
     }
 
-    suspend fun setSettings(settings: AppSettings) = withContext(Dispatchers.Default) {
+    override suspend fun setSettings(settings: AppSettings): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta(SETTINGS_RANK_TARGET_KEY, settings.rankTargetMmr.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_UPDATED_AT_KEY, settings.updatedAt.toString())
     }
 
+    override suspend fun ensureDayRoot() = withContext(Dispatchers.Default) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val items = db.todoQueries.selectAllIncludingDeleted().executeAsList().map { it.toDomain() }
+        val ensured = TaskTree.ensureDayRoot(items, now)
+        ensured.forEach { upsertRaw(it) }
+    }
+
+    private fun upsertRaw(item: TodoItem) {
+        db.todoQueries.upsert(
+            id = item.id,
+            parentId = item.parentId,
+            title = item.title,
+            kind = item.kind.name,
+            explicitScheduledTimeMinutes = item.explicitScheduledTimeMinutes?.toLong(),
+            effectiveScheduledTimeMinutes = item.effectiveScheduledTimeMinutes.toLong(),
+            nextDueAt = item.nextDueAt,
+            explicitRarity = item.explicitRarity?.name,
+            effectiveRarity = item.effectiveRarity.name,
+            isExpanded = if (item.isExpanded) 1L else 0L,
+            deleted = if (item.deleted) 1L else 0L,
+            createdAt = item.createdAt,
+            updatedAt = item.updatedAt,
+            syncedAt = item.syncedAt,
+        )
+    }
+
     private fun DbTodoItem.toDomain() = TodoItem(
         id = id,
+        parentId = parentId,
         title = title,
-        scheduledTimeMinutes = scheduledTimeMinutes.toInt(),
+        kind = runCatching { NodeKind.valueOf(kind) }.getOrDefault(NodeKind.TASK),
+        explicitScheduledTimeMinutes = explicitScheduledTimeMinutes?.toInt(),
+        effectiveScheduledTimeMinutes = effectiveScheduledTimeMinutes.toInt(),
         nextDueAt = nextDueAt,
-        rarity = runCatching { TaskRarity.valueOf(rarity) }.getOrDefault(TaskRarity.RARE),
+        explicitRarity = explicitRarity?.let { runCatching { TaskRarity.valueOf(it) }.getOrNull() },
+        effectiveRarity = runCatching { TaskRarity.valueOf(effectiveRarity) }.getOrDefault(TaskRarity.RARE),
+        isExpanded = isExpanded != 0L,
         deleted = deleted != 0L,
         createdAt = createdAt,
         updatedAt = updatedAt,

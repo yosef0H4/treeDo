@@ -1,9 +1,14 @@
 CREATE TABLE TodoItem (
     id TEXT NOT NULL PRIMARY KEY,
+    parentId TEXT,
     title TEXT NOT NULL,
-    scheduledTimeMinutes INTEGER NOT NULL,
-    nextDueAt INTEGER NOT NULL,
-    rarity TEXT NOT NULL DEFAULT 'RARE',
+    kind TEXT NOT NULL,
+    explicitScheduledTimeMinutes INTEGER,
+    effectiveScheduledTimeMinutes INTEGER NOT NULL,
+    nextDueAt INTEGER,
+    explicitRarity TEXT,
+    effectiveRarity TEXT NOT NULL,
+    isExpanded INTEGER NOT NULL DEFAULT 0,
     deleted INTEGER NOT NULL DEFAULT 0,
     createdAt INTEGER NOT NULL,
     updatedAt INTEGER NOT NULL,
@@ -15,18 +20,30 @@ CREATE TABLE SyncMeta (
     value TEXT NOT NULL
 );
 
-selectAll:
-SELECT * FROM TodoItem WHERE deleted = 0 ORDER BY nextDueAt ASC;
-
-selectEditorItems:
-SELECT * FROM TodoItem WHERE deleted = 0 ORDER BY scheduledTimeMinutes ASC, title COLLATE NOCASE ASC;
+selectActiveItems:
+SELECT * FROM TodoItem WHERE deleted = 0;
 
 selectById:
 SELECT * FROM TodoItem WHERE id = ?;
 
 upsert:
-INSERT OR REPLACE INTO TodoItem(id, title, scheduledTimeMinutes, nextDueAt, rarity, deleted, createdAt, updatedAt, syncedAt)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO TodoItem(
+    id,
+    parentId,
+    title,
+    kind,
+    explicitScheduledTimeMinutes,
+    effectiveScheduledTimeMinutes,
+    nextDueAt,
+    explicitRarity,
+    effectiveRarity,
+    isExpanded,
+    deleted,
+    createdAt,
+    updatedAt,
+    syncedAt
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 deleteById:
 UPDATE TodoItem SET deleted = 1, updatedAt = ? WHERE id = ?;
@@ -38,7 +55,7 @@ markSynced:
 UPDATE TodoItem SET syncedAt = ? WHERE id = ?;
 
 selectAllIncludingDeleted:
-SELECT * FROM TodoItem ORDER BY nextDueAt ASC;
+SELECT * FROM TodoItem;
 
 getSyncMeta:
 SELECT value FROM SyncMeta WHERE key = ?;

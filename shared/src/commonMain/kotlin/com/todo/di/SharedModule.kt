@@ -1,6 +1,7 @@
 package com.todo.di
 
 import com.todo.repository.TodoRepository
+import com.todo.repository.TodoStore
 import com.todo.sync.PhoneSyncCoordinator
 import com.todo.sync.SyncEngine
 import com.todo.sync.WatchActionHandler
@@ -24,7 +25,7 @@ fun sharedModule(baseUrl: String) = module {
             }
         }
     }
-    single { TodoRepository(get()) }
+    single<TodoStore> { TodoRepository(get()) }
     single { SyncEngine(get(), get(), baseUrl) }
     // Phone/desktop: no-op wear pusher by default; override in androidModule
     single<WearDataPusher> { NoOpWearDataPusher }

@@ -15,6 +15,9 @@ import com.jakewharton.mosaic.ui.Row
 import com.jakewharton.mosaic.ui.Spacer
 import com.jakewharton.mosaic.ui.Text
 import com.jakewharton.mosaic.ui.TextStyle
+import com.todo.model.AppHints
+import com.todo.model.DAY_ROOT_ID
+import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
@@ -30,27 +33,36 @@ private val AccentColor = Color(0xE5, 0xB5, 0x67)
 internal sealed interface InputMode {
     data object Browsing : InputMode
     data class EditingItem(
+        val parentId: String?,
         val item: TodoItem?,
         val title: String,
+        val kind: NodeKind,
         val timeout: String,
-        val rarity: TaskRarity,
+        val hasTimeout: Boolean,
+        val rarity: TaskRarity?,
         val selectedField: EditorField = EditorField.Title,
         val fieldEditing: Boolean = false,
     ) : InputMode
     data class EditingSettings(
         val rankTargetMmr: String,
+        val selectedField: SettingsField = SettingsField.RankTarget,
         val editing: Boolean = false,
+    ) : InputMode
+    data class ViewingHints(
+        val rankTargetMmr: String,
+        val selectedField: SettingsField = SettingsField.Hints,
     ) : InputMode
 }
 
-internal enum class EditorField { Title, Timeout, Rarity, Save }
+internal enum class EditorField { Title, Kind, Timeout, Rarity, Save, Delete }
+internal enum class SettingsField { RankTarget, Hints, Save }
 
 @Composable
 fun TodoTuiApp(viewModel: TodoListViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf<InputMode>(InputMode.Browsing) }
-    val mainItems = uiState.mainItems.take(4)
+    val mainItems = uiState.mainItems
     val editorItems = uiState.editorItems
     val currentSize = if (uiState.mode == ScreenMode.MAIN) mainItems.size else editorItems.size
     if (selectedIndex > currentSize - 1) selectedIndex = (currentSize - 1).coerceAtLeast(0)
@@ -66,11 +78,13 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             onSuccess = { mainItems.getOrNull(selectedIndex)?.item?.let(viewModel::markSuccess) },
             onFail = { mainItems.getOrNull(selectedIndex)?.item?.let(viewModel::markFail) },
             onDelete = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.deleteItem(it.id) } },
+            onToggleExpand = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.toggleExpanded(it.id) } },
             onSync = viewModel::sync,
-            onSubmitEditor = { item, title, timeout, rarity ->
-                val parsed = parseTimeout(timeout) ?: return@onTodoKeyEvent
-                if (item == null) viewModel.addItem(title, parsed.first, parsed.second, rarity)
-                else viewModel.updateItem(item, title, parsed.first, parsed.second, rarity)
+            onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity ->
+                val explicitTime = if (hasTimeout) parseTimeout(timeout)?.let { (h, m) -> h * 60 + m } else null
+                if (hasTimeout && explicitTime == null) return@onTodoKeyEvent
+                if (item == null) viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, explicitTime, rarity)
+                else viewModel.updateItem(item, title, kind, explicitTime, rarity)
                 mode = InputMode.Browsing
             },
             onOpenSettings = { mode = InputMode.EditingSettings(uiState.settings.rankTargetMmr.toString()) },
@@ -81,6 +95,32 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             onToggleScreen = {
                 mode = InputMode.Browsing
                 viewModel.setMode(if (uiState.mode == ScreenMode.MAIN) ScreenMode.EDITOR else ScreenMode.MAIN)
+            },
+            onCreateChild = {
+                editorItems.getOrNull(selectedIndex)?.item?.let { parent ->
+                    mode = InputMode.EditingItem(
+                        parentId = parent.id,
+                        item = null,
+                        title = "",
+                        kind = NodeKind.TASK,
+                        timeout = "7:00am",
+                        hasTimeout = false,
+                        rarity = null,
+                    )
+                }
+            },
+            onEditSelected = {
+                editorItems.getOrNull(selectedIndex)?.item?.let { row ->
+                    mode = InputMode.EditingItem(
+                        parentId = row.parentId,
+                        item = row,
+                        title = row.title,
+                        kind = row.kind,
+                        timeout = row.explicitScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: "7:00am",
+                        hasTimeout = row.id == DAY_ROOT_ID || row.explicitScheduledTimeMinutes != null,
+                        rarity = row.explicitRarity,
+                    )
+                }
             },
         ),
     ) {
@@ -96,15 +136,19 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 Text("Settings", textStyle = TextStyle.Bold, color = HeaderColor)
                 Text(
                     "rank target mmr: ${currentMode.rankTargetMmr}",
-                    textStyle = if (currentMode.editing) TextStyle.Invert else TextStyle.Unspecified,
-                    color = if (currentMode.editing) AccentColor else Color.Unspecified,
+                    textStyle = if (currentMode.selectedField == SettingsField.RankTarget) TextStyle.Invert else TextStyle.Unspecified,
                 )
-                Text("save", textStyle = if (!currentMode.editing) TextStyle.Invert else TextStyle.Unspecified)
+                Text("hints", textStyle = if (currentMode.selectedField == SettingsField.Hints) TextStyle.Invert else TextStyle.Unspecified)
+                Text("save", textStyle = if (currentMode.selectedField == SettingsField.Save) TextStyle.Invert else TextStyle.Unspecified)
+            }
+            is InputMode.ViewingHints -> {
+                Text("Hints", textStyle = TextStyle.Bold, color = HeaderColor)
+                AppHints.all.forEach { Text("- $it", color = HelpColor) }
             }
             InputMode.Browsing -> {
                 val rowsEmpty = if (uiState.mode == ScreenMode.MAIN) mainItems.isEmpty() else editorItems.isEmpty()
                 if (rowsEmpty) {
-                    Text(if (uiState.mode == ScreenMode.EDITOR) "No tasks. Press 'a' to add one." else "No tasks.", color = HelpColor)
+                    Text(if (uiState.mode == ScreenMode.EDITOR) "No items. Press 'a' to add one." else "No tasks.", color = HelpColor)
                 } else if (uiState.mode == ScreenMode.MAIN) {
                     mainItems.forEachIndexed { index, row ->
                         Text(
@@ -115,8 +159,15 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     }
                 } else {
                     editorItems.forEachIndexed { index, row ->
+                        val indent = "  ".repeat(row.depth)
+                        val glyph = when {
+                            row.canExpand && row.item.isExpanded -> "▼"
+                            row.canExpand -> "▶"
+                            row.isLeafTask -> "•"
+                            else -> "•"
+                        }
                         Text(
-                            "${if (index == selectedIndex) "> " else "  "}${RecurringTaskScheduler.formatEditorTime(row.item.scheduledTimeMinutes)}  ${row.item.title}  ${row.basePoints}pts  ${row.rarityLabel}",
+                            "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
                             textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
                             color = rarityColor(row.rarityToken),
                         )
@@ -128,26 +179,28 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
         Spacer(Modifier.height(1))
         when (val current = mode) {
             is InputMode.EditingItem -> {
-                val prompt = if (parseTimeout(current.timeout) == null) {
-                    "Use h:mmam, h:mmpm, or HH:mm"
-                } else if (current.fieldEditing && current.selectedField == EditorField.Rarity) {
+                val prompt = if (current.fieldEditing && current.selectedField == EditorField.Rarity) {
                     "→ next rarity  ← previous rarity  Enter done  ↑/↓ leave field"
                 } else if (current.fieldEditing) {
                     "Type text  Enter done  ↑/↓ leave field"
                 } else {
-                    "↑/↓ select  Enter edit  Save row submits  Esc cancels"
+                    "↑/↓ select  Enter edit  Save row submits  Delete row removes"
                 }
                 Text(prompt, color = HelpColor, textStyle = TextStyle.Italic)
             }
             is InputMode.EditingSettings -> Text(
-                if (current.editing) "Digits only  Enter done  Esc cancels"
-                else "Enter edit  ↑/↓ save  Esc cancels",
+                if (current.editing) "Digits only  Enter done  Esc cancels" else "↑/↓ select  Enter choose  Esc cancels",
+                color = HelpColor,
+                textStyle = TextStyle.Italic,
+            )
+            is InputMode.ViewingHints -> Text(
+                "Esc closes hints",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )
             InputMode.Browsing -> Text(
                 if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync  q quit"
-                else "↑/k ↓/j move  Enter edit  a add  d delete  e switch  g settings  s sync  q quit",
+                else "↑/k ↓/j move  Enter edit  a add child  x expand  e switch  g settings  s sync  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )
@@ -158,42 +211,26 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
 
 @Composable
 private fun renderEditorForm(editing: InputMode.EditingItem) {
-    Text(if (editing.item == null) "Add task" else "Edit task", textStyle = TextStyle.Bold, color = HeaderColor)
-    Text(
-        "title: ${editing.title}",
-        textStyle = if (editing.selectedField == EditorField.Title) TextStyle.Invert else TextStyle.Unspecified,
-        color = if (editing.selectedField == EditorField.Title && editing.fieldEditing) AccentColor else Color.Unspecified,
-    )
-    Text(
-        "timeout: ${editing.timeout}",
-        textStyle = if (editing.selectedField == EditorField.Timeout) TextStyle.Invert else TextStyle.Unspecified,
-        color = if (editing.selectedField == EditorField.Timeout && editing.fieldEditing) AccentColor else Color.Unspecified,
-    )
+    val isRoot = editing.item?.id == DAY_ROOT_ID
+    Text(if (editing.item == null) "Add item" else "Edit item", textStyle = TextStyle.Bold, color = HeaderColor)
+    Text("title: ${editing.title}", textStyle = if (editing.selectedField == EditorField.Title) TextStyle.Invert else TextStyle.Unspecified)
+    Text("kind: ${editing.kind.name.lowercase()}", textStyle = if (editing.selectedField == EditorField.Kind) TextStyle.Invert else TextStyle.Unspecified)
+    Text("timeout: ${if (editing.hasTimeout) editing.timeout else "none"}", textStyle = if (editing.selectedField == EditorField.Timeout) TextStyle.Invert else TextStyle.Unspecified)
     Row {
         Text("rarity: ", textStyle = if (editing.selectedField == EditorField.Rarity) TextStyle.Invert else TextStyle.Unspecified)
         TaskRarity.entries.forEachIndexed { index, rarity ->
             val selected = rarity == editing.rarity
-            if (selected) {
-                Text(
-                    "[",
-                    textStyle = if (editing.selectedField == EditorField.Rarity) TextStyle.Invert else TextStyle.Unspecified,
-                    color = AccentColor,
-                )
-            }
-            Text(
-                RankingSystem.rarityLabel(rarity),
-                textStyle = if (editing.selectedField == EditorField.Rarity && selected) TextStyle.Invert else TextStyle.Unspecified,
-                color = rarityColor(rarity.name),
-            )
-            Text(
-                if (selected) "]" else "",
-                textStyle = if (editing.selectedField == EditorField.Rarity) TextStyle.Invert else TextStyle.Unspecified,
-                color = AccentColor,
-            )
+            if (selected) Text("[", color = AccentColor)
+            Text(RankingSystem.rarityLabel(rarity), color = rarityColor(rarity.name))
+            if (selected) Text("]", color = AccentColor)
             if (index != TaskRarity.entries.lastIndex) Text(" ")
         }
+        if (!isRoot && editing.rarity == null) Text(" none", color = AccentColor)
     }
     Text("save", textStyle = if (editing.selectedField == EditorField.Save) TextStyle.Invert else TextStyle.Unspecified)
+    if (!isRoot && editing.item != null) {
+        Text("delete", textStyle = if (editing.selectedField == EditorField.Delete) TextStyle.Invert else TextStyle.Unspecified, color = ErrorColor)
+    }
 }
 
 internal fun parseTimeout(raw: String): Pair<Int, Int>? {

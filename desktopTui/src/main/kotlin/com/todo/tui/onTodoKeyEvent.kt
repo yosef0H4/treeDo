@@ -3,8 +3,8 @@ package com.todo.tui
 import com.jakewharton.mosaic.layout.KeyEvent
 import com.jakewharton.mosaic.layout.onKeyEvent
 import com.jakewharton.mosaic.modifier.Modifier
-import com.todo.model.RankingSystem
-import com.todo.model.RecurringTaskScheduler
+import com.todo.model.DAY_ROOT_ID
+import com.todo.model.NodeKind
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
 import com.todo.viewmodel.ScreenMode
@@ -20,12 +20,12 @@ private val j = KeyEvent("j")
 private val ArrowLeft = KeyEvent("ArrowLeft")
 private val ArrowRight = KeyEvent("ArrowRight")
 private val a = KeyEvent("a")
-private val d = KeyEvent("d")
 private val s = KeyEvent("s")
 private val q = KeyEvent("q")
 private val e = KeyEvent("e")
 private val f = KeyEvent("f")
 private val g = KeyEvent("g")
+private val x = KeyEvent("x")
 
 internal fun Modifier.onTodoKeyEvent(
     mode: InputMode,
@@ -37,116 +37,150 @@ internal fun Modifier.onTodoKeyEvent(
     onSuccess: () -> Unit,
     onFail: () -> Unit,
     onDelete: () -> Unit,
+    onToggleExpand: () -> Unit,
     onSync: () -> Unit,
-    onSubmitEditor: (TodoItem?, String, String, TaskRarity) -> Unit,
+    onSubmitEditor: (String?, TodoItem?, String, NodeKind, String, Boolean, TaskRarity?) -> Unit,
     onOpenSettings: () -> Unit,
     onSubmitSettings: (String) -> Unit,
     onToggleScreen: () -> Unit,
+    onCreateChild: () -> Unit,
+    onEditSelected: () -> Unit,
 ): Modifier = onKeyEvent { event ->
     when (mode) {
         is InputMode.Browsing -> when (event) {
             ArrowUp, k -> onMove(-1)
             ArrowDown, j -> onMove(1)
             Enter -> {
-                if (screenMode == ScreenMode.MAIN) onSuccess()
-                else {
-                    val item = selectedEditorItem ?: return@onKeyEvent false
-                    onModeChange(
-                        InputMode.EditingItem(
-                            item = item,
-                            title = item.title,
-                            timeout = RecurringTaskScheduler.formatEditorTime(item.scheduledTimeMinutes).lowercase().replace(" ", ""),
-                            rarity = item.rarity,
-                        )
-                    )
-                }
+                if (screenMode == ScreenMode.MAIN) onSuccess() else onEditSelected()
             }
             f -> if (screenMode == ScreenMode.MAIN) onFail() else return@onKeyEvent false
             g -> onOpenSettings()
-            d -> if (screenMode == ScreenMode.EDITOR) onDelete() else return@onKeyEvent false
             s -> onSync()
-            a -> if (screenMode == ScreenMode.EDITOR) onModeChange(InputMode.EditingItem(null, "", "7:00am", TaskRarity.RARE)) else return@onKeyEvent false
+            a -> if (screenMode == ScreenMode.EDITOR) onCreateChild() else return@onKeyEvent false
+            x -> if (screenMode == ScreenMode.EDITOR) onToggleExpand() else return@onKeyEvent false
             e -> onToggleScreen()
             q, Escape -> exitProcess(0)
             else -> return@onKeyEvent false
         }
         is InputMode.EditingItem -> when (event) {
             ArrowUp -> {
-                val nextField = when (mode.selectedField) {
+                val next = when (mode.selectedField) {
                     EditorField.Title -> EditorField.Title
-                    EditorField.Timeout -> EditorField.Title
+                    EditorField.Kind -> EditorField.Title
+                    EditorField.Timeout -> EditorField.Kind
                     EditorField.Rarity -> EditorField.Timeout
                     EditorField.Save -> EditorField.Rarity
+                    EditorField.Delete -> EditorField.Save
                 }
-                onModeChange(mode.copy(selectedField = nextField, fieldEditing = false))
+                onModeChange(mode.copy(selectedField = next, fieldEditing = false))
             }
             ArrowDown -> {
-                val nextField = when (mode.selectedField) {
-                    EditorField.Title -> EditorField.Timeout
+                val next = when (mode.selectedField) {
+                    EditorField.Title -> EditorField.Kind
+                    EditorField.Kind -> EditorField.Timeout
                     EditorField.Timeout -> EditorField.Rarity
                     EditorField.Rarity -> EditorField.Save
-                    EditorField.Save -> EditorField.Save
+                    EditorField.Save -> if (mode.item != null && mode.item.id != DAY_ROOT_ID) EditorField.Delete else EditorField.Save
+                    EditorField.Delete -> EditorField.Delete
                 }
-                onModeChange(mode.copy(selectedField = nextField, fieldEditing = false))
+                onModeChange(mode.copy(selectedField = next, fieldEditing = false))
             }
-            Enter -> when {
-                mode.selectedField == EditorField.Save -> {
-                    if (mode.title.isNotBlank() && parseTimeout(mode.timeout) != null) {
-                        onSubmitEditor(mode.item, mode.title.trim(), mode.timeout.trim(), mode.rarity)
+            Enter -> when (mode.selectedField) {
+                EditorField.Save -> {
+                    if (mode.title.isNotBlank() || mode.item?.id == DAY_ROOT_ID) {
+                        onSubmitEditor(mode.parentId, mode.item, mode.title, mode.kind, mode.timeout, mode.hasTimeout, mode.rarity)
                     }
+                }
+                EditorField.Delete -> {
+                    onDelete()
+                    onModeChange(InputMode.Browsing)
                 }
                 else -> onModeChange(mode.copy(fieldEditing = !mode.fieldEditing))
             }
             Escape -> onModeChange(InputMode.Browsing)
-            Backspace -> when {
-                !mode.fieldEditing -> return@onKeyEvent false
-                else -> onModeChange(
+            Backspace -> {
+                if (!mode.fieldEditing) return@onKeyEvent false
+                onModeChange(
                     when (mode.selectedField) {
                         EditorField.Title -> mode.copy(title = mode.title.dropLast(1))
                         EditorField.Timeout -> mode.copy(timeout = mode.timeout.dropLast(1))
-                        EditorField.Rarity, EditorField.Save -> mode
+                        else -> mode
                     }
                 )
             }
             else -> {
                 if (!mode.fieldEditing) return@onKeyEvent false
-                if (mode.selectedField == EditorField.Rarity) {
-                    val idx = TaskRarity.entries.indexOf(mode.rarity)
-                    val next = when (event) {
-                        ArrowRight -> TaskRarity.entries[(idx + 1).coerceAtMost(TaskRarity.entries.lastIndex)]
-                        ArrowLeft -> TaskRarity.entries[(idx - 1).coerceAtLeast(0)]
-                        else -> mode.rarity
-                    }
-                    if (next == mode.rarity) return@onKeyEvent false
-                    onModeChange(mode.copy(rarity = next))
-                } else {
-                    if (event.key.length != 1 || event.ctrl || event.alt) return@onKeyEvent false
-                    onModeChange(
-                        when (mode.selectedField) {
-                            EditorField.Title -> mode.copy(title = mode.title + event.key)
-                            EditorField.Timeout -> {
-                                val allowed = event.key in "0123456789:apmAPM"
-                                if (allowed) mode.copy(timeout = mode.timeout + event.key) else mode
-                            }
-                            EditorField.Rarity, EditorField.Save -> mode
+                when (mode.selectedField) {
+                    EditorField.Kind -> {
+                        val next = when (event) {
+                            ArrowLeft, ArrowRight -> if (mode.kind == NodeKind.TASK) NodeKind.FOLDER else NodeKind.TASK
+                            else -> mode.kind
                         }
-                    )
+                        if (mode.item?.id != DAY_ROOT_ID) onModeChange(mode.copy(kind = next))
+                    }
+                    EditorField.Rarity -> {
+                        val entries = TaskRarity.entries
+                        val idx = mode.rarity?.let(entries::indexOf) ?: -1
+                        when (event) {
+                            ArrowRight -> {
+                                val next = if (idx == entries.lastIndex) null else entries[(idx + 1).coerceAtLeast(0)]
+                                onModeChange(mode.copy(rarity = next))
+                            }
+                            ArrowLeft -> {
+                                val next = if (idx <= 0) null else entries[idx - 1]
+                                onModeChange(mode.copy(rarity = next))
+                            }
+                            else -> return@onKeyEvent false
+                        }
+                    }
+                    EditorField.Timeout -> {
+                        if (event == ArrowLeft || event == ArrowRight) {
+                            if (mode.item?.id != DAY_ROOT_ID) onModeChange(mode.copy(hasTimeout = !mode.hasTimeout))
+                        } else if (event.key.length == 1 && !event.ctrl && !event.alt) {
+                            val allowed = event.key in "0123456789:apmAPM"
+                            if (allowed) onModeChange(mode.copy(timeout = mode.timeout + event.key, hasTimeout = true))
+                        } else return@onKeyEvent false
+                    }
+                    EditorField.Title -> {
+                        if (event.key.length == 1 && !event.ctrl && !event.alt) {
+                            onModeChange(mode.copy(title = mode.title + event.key))
+                        } else return@onKeyEvent false
+                    }
+                    else -> return@onKeyEvent false
                 }
             }
         }
         is InputMode.EditingSettings -> when {
-            event == Enter -> {
-                if (mode.editing) onModeChange(mode.copy(editing = false))
-                else onModeChange(mode.copy(editing = true))
+            event == ArrowUp -> if (mode.editing) onModeChange(mode.copy(editing = false)) else {
+                val next = when (mode.selectedField) {
+                    SettingsField.RankTarget -> SettingsField.RankTarget
+                    SettingsField.Hints -> SettingsField.RankTarget
+                    SettingsField.Save -> SettingsField.Hints
+                }
+                onModeChange(mode.copy(selectedField = next))
             }
-            event == ArrowDown || event == ArrowUp -> {
-                if (mode.editing) onModeChange(mode.copy(editing = false))
-                else onSubmitSettings(mode.rankTargetMmr)
+            event == ArrowDown -> if (mode.editing) onModeChange(mode.copy(editing = false)) else {
+                val next = when (mode.selectedField) {
+                    SettingsField.RankTarget -> SettingsField.Hints
+                    SettingsField.Hints -> SettingsField.Save
+                    SettingsField.Save -> SettingsField.Save
+                }
+                onModeChange(mode.copy(selectedField = next))
             }
+            event == Enter && mode.selectedField == SettingsField.RankTarget ->
+                if (mode.editing) onModeChange(mode.copy(editing = false)) else onModeChange(mode.copy(editing = true))
+            event == Enter && mode.selectedField == SettingsField.Hints && !mode.editing ->
+                onModeChange(InputMode.ViewingHints(mode.rankTargetMmr))
+            event == Enter && mode.selectedField == SettingsField.Save && !mode.editing ->
+                onSubmitSettings(mode.rankTargetMmr)
             event == Escape -> onModeChange(InputMode.Browsing)
             event == Backspace && mode.editing -> onModeChange(mode.copy(rankTargetMmr = mode.rankTargetMmr.dropLast(1)))
             mode.editing && event.key.length == 1 && !event.ctrl && !event.alt && event.key[0].isDigit() ->
                 onModeChange(mode.copy(rankTargetMmr = mode.rankTargetMmr + event.key))
+            else -> return@onKeyEvent false
+        }
+        is InputMode.ViewingHints -> when (event) {
+            Escape, Enter -> onModeChange(InputMode.EditingSettings(mode.rankTargetMmr, selectedField = mode.selectedField))
             else -> return@onKeyEvent false
         }
     }

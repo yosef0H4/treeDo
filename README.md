@@ -78,7 +78,7 @@ Run with H2 in-memory for local dev. Switch to Postgres by changing the JDBC URL
 Compose phone UI with:
 
 - main screen limited to the 4 most urgent tasks
-- editor screen for creating and editing tasks
+- tree editor with a fixed day root, folders, and nested tasks
 - native time picker using AM/PM
 - rarity selection
 - rank progress header
@@ -96,7 +96,7 @@ Compose phone UI with:
 A keyboard-driven terminal UI built with [Mosaic](https://github.com/JakeWharton/mosaic). It stays aligned with the desktop GUI:
 
 - main screen limited to the 4 most urgent tasks
-- editor screen with title, timeout, and rarity
+- tree editor with a fixed day root, folders, and nested tasks
 - visible rank/progress header
 - settings screen for rank target MMR
 - task success, skip, sync, add, edit, and delete flows
@@ -108,7 +108,7 @@ A plain JVM module using Gradle's `application` plugin, **not** Compose Desktop 
 Compose Desktop GUI with the same two-screen model as the TUI:
 
 - main screen limited to the 4 most urgent tasks
-- editor screen for add/edit
+- tree editor with a fixed day root, folders, and nested tasks
 - rank/MMR header
 - settings dialog for rank target MMR
 
@@ -154,9 +154,9 @@ Or use the wrapper that rebuilds and launches the current TUI in the same termin
 Keys:
 
 - main screen: `↑`/`k` and `↓`/`j` move, `Enter` success, `f` skip, `g` settings, `e` editor/main switch, `s` sync, `q` quit
-- editor screen: `a` add, `Enter` edit selected task, `d` delete, `g` settings
-- editor form: `↑`/`↓` switch fields, timeout accepts `h:mmam`, `h:mmpm`, or `HH:mm`
-- rarity field: `j`/`l`/`n` next rarity, `k`/`h`/`p` previous rarity
+- editor screen: `a` add child, `Enter` edit selected row, `x` expand/collapse, `g` settings
+- editor form: `↑`/`↓` switch fields, `Enter` toggles field editing, timeout accepts `h:mmam`, `h:mmpm`, or `HH:mm`
+- tree rows are nested under a fixed day root and only leaf tasks appear on the main screen
 
 ### Desktop app (GUI, Linux)
 
@@ -205,6 +205,27 @@ All tests run on the JVM — **no emulator, no physical device required**.
 ./gradlew :shared:desktopTest :server:test
 ```
 
+### Native desktop visual check
+
+This project now uses the real desktop app for visual verification instead of a separate browser target.
+
+```bash
+./scripts/e2e-desktop.sh
+```
+
+What it does:
+
+- seeds `~/.todo/todo.db` with a fixed scenario
+- launches the real `desktopApp`
+- captures the main screen and editor screen with Linux-native screenshot tools
+- saves the images to `artifacts/e2e/`
+
+The seeded scenario is designed to verify the current editor rules visually:
+
+- leaf tasks appear on the main screen instead of their parent task-folder
+- only the nearest 4 tasks appear on the main screen
+- editor rows stay bottom-up, so children render above their parent while sibling groups still sort by time
+
 ### What's covered
 
 | Test class | What it proves |
@@ -222,13 +243,18 @@ All tests run on the JVM — **no emulator, no physical device required**.
 ## Gameplay Model
 
 - Every task has an absolute daily deadline.
+- The editor is a tree rooted at a fixed `Day` node.
+- Users create only `Task` and `Folder`; a task with children behaves like an internal task-folder for scoring.
+- Folders inherit timeout and rarity from the closest ancestor unless they override it.
 - If you create a task with a time that has already passed today, it schedules for tomorrow.
 - Success moves that task to the same time on the next day.
 - Timeout failure also moves it to the next day, but applies a larger MMR penalty.
 - Manual skip applies half of the normal failure penalty.
 - Only the 4 nearest tasks appear on the main screen.
+- Only actionable leaf tasks appear on the main screen and on Wear OS.
 - Each task has a rarity: `Common`, `Uncommon`, `Rare`, `Epic`, `Legend`, `Mythic`.
 - Task points are split dynamically from a shared pool of `2000` based on active task rarity weights.
+- Normal folders never take points directly; task-folders split their budget across descendant actionable leaf tasks.
 - The rank target MMR defaults to `12000` and can be changed in settings.
 
 ## Debugging

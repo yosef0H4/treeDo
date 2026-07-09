@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 enum class TaskRarity { COMMON, UNCOMMON, RARE, EPIC, LEGEND, MYTHIC }
 
 @Serializable
+enum class NodeKind { TASK, FOLDER }
+
+@Serializable
 enum class Rank { BRONZE, SILVER, GOLD, PLATINUM, DIAMOND, MASTER, GRAND_MASTER }
 
 @Serializable
@@ -24,10 +27,15 @@ data class AppSettings(
 @Serializable
 data class TodoItem(
     val id: String,
+    val parentId: String?,
     val title: String,
-    val scheduledTimeMinutes: Int,
-    val nextDueAt: Long,
-    val rarity: TaskRarity = TaskRarity.RARE,
+    val kind: NodeKind,
+    val explicitScheduledTimeMinutes: Int?,
+    val effectiveScheduledTimeMinutes: Int,
+    val nextDueAt: Long?,
+    val explicitRarity: TaskRarity?,
+    val effectiveRarity: TaskRarity,
+    val isExpanded: Boolean = false,
     val deleted: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,

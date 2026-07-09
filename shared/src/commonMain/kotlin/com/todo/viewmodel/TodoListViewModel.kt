@@ -3,20 +3,23 @@ package com.todo.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.benasher44.uuid.uuid4
-import com.todo.model.RankProgress
 import com.todo.model.AppSettings
+import com.todo.model.DAY_ROOT_ID
+import com.todo.model.NodeKind
+import com.todo.model.RankProgress
 import com.todo.model.RankingProfile
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
-import com.todo.repository.TodoRepository
+import com.todo.repository.TodoStore
 import com.todo.sync.Syncer
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
@@ -33,6 +36,9 @@ data class MainTaskUi(
 
 data class EditorTaskUi(
     val item: TodoItem,
+    val depth: Int,
+    val isLeafTask: Boolean,
+    val canExpand: Boolean,
     val basePoints: Int,
     val rarityLabel: String,
     val rarityToken: String,
@@ -49,43 +55,50 @@ data class UiState(
 )
 
 class TodoListViewModel(
-    private val repo: TodoRepository,
+    private val repo: TodoStore,
     private val syncEngine: Syncer,
 ) : ViewModel() {
-    private val mode = kotlinx.coroutines.flow.MutableStateFlow(ScreenMode.MAIN)
-    private val profile = kotlinx.coroutines.flow.MutableStateFlow(RankingProfile())
-    private val settings = kotlinx.coroutines.flow.MutableStateFlow(AppSettings())
+    private val mode = MutableStateFlow(ScreenMode.MAIN)
+    private val profile = MutableStateFlow(RankingProfile())
+    private val settings = MutableStateFlow(AppSettings())
 
-    val uiState: StateFlow<UiState> = combine(repo.observeAll(), repo.observeEditorItems(), mode, profile, settings) { mainItems, editorItems, mode, profile, settings ->
+    val uiState: StateFlow<UiState> = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
         val now = Clock.System.now().toEpochMilliseconds()
-        val points = RankingSystem.basePointsByTask(repo.getAllItems())
-        UiState(
-            mainItems = mainItems.map {
+        val points = RankingSystem.basePointsByTask(items)
+        val mainItems = TaskTree.actionableLeafTasks(items)
+            .take(4)
+            .map {
                 MainTaskUi(
                     item = it,
-                    countdown = RecurringTaskScheduler.formatCountdown(it.nextDueAt, now),
+                    countdown = RecurringTaskScheduler.formatCountdown(it.nextDueAt ?: now, now),
                     basePoints = points[it.id] ?: 0,
-                    rarityLabel = RankingSystem.rarityLabel(it.rarity),
-                    rarityToken = it.rarity.name,
+                    rarityLabel = RankingSystem.rarityLabel(it.effectiveRarity),
+                    rarityToken = it.effectiveRarity.name,
                 )
-            },
-            editorItems = editorItems.map {
-                EditorTaskUi(
-                    item = it,
-                    basePoints = points[it.id] ?: 0,
-                    rarityLabel = RankingSystem.rarityLabel(it.rarity),
-                    rarityToken = it.rarity.name,
-                )
-            },
+            }
+        val editorRows = TaskTree.visibleEditorRows(items).map {
+            EditorTaskUi(
+                item = it.item,
+                depth = it.depth,
+                isLeafTask = it.isLeafTask,
+                canExpand = it.canExpand,
+                basePoints = points[it.item.id] ?: 0,
+                rarityLabel = RankingSystem.rarityLabel(it.item.effectiveRarity),
+                rarityToken = it.item.effectiveRarity.name,
+            )
+        }
+        UiState(
+            mainItems = mainItems,
+            editorItems = editorRows,
             rankProgress = RankingSystem.progress(profile, settings.rankTargetMmr),
             settings = settings,
             mode = mode,
         )
-    }
-        .catch { emit(UiState(error = it.message)) }
+    }.catch { emit(UiState(error = it.message)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
 
     init {
+        viewModelScope.launch { repo.ensureDayRoot() }
         loadProfile()
         loadSettings()
         refreshOverdueTasks()
@@ -95,98 +108,102 @@ class TodoListViewModel(
         mode.value = screenMode
     }
 
-    fun addItem(title: String, hour: Int, minute: Int, rarity: TaskRarity = TaskRarity.RARE) {
+    fun addItem(parentId: String, kind: NodeKind, title: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
         if (title.isBlank()) return
         val now = Clock.System.now().toEpochMilliseconds()
-        val scheduledTimeMinutes = RecurringTaskScheduler.minutesFromHourMinute(hour, minute)
         viewModelScope.launch {
+            val current = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+            val parent = current.firstOrNull { it.id == parentId } ?: return@launch
+            val resolvedTime = explicitScheduledTimeMinutes ?: parent.effectiveScheduledTimeMinutes
+            val resolvedRarity = explicitRarity ?: parent.effectiveRarity
             repo.upsert(
                 TodoItem(
                     id = uuid4().toString(),
+                    parentId = parentId,
                     title = title.trim(),
-                    scheduledTimeMinutes = scheduledTimeMinutes,
-                    nextDueAt = RecurringTaskScheduler.nextDueAt(scheduledTimeMinutes, now),
-                    rarity = rarity,
+                    kind = kind,
+                    explicitScheduledTimeMinutes = explicitScheduledTimeMinutes,
+                    effectiveScheduledTimeMinutes = resolvedTime,
+                    nextDueAt = if (kind == NodeKind.TASK) RecurringTaskScheduler.nextDueAt(resolvedTime, now) else null,
+                    explicitRarity = explicitRarity,
+                    effectiveRarity = resolvedRarity,
+                    isExpanded = false,
                     createdAt = now,
                     updatedAt = now,
                 )
             )
+            if (parentId == DAY_ROOT_ID) toggleExpanded(parentId, true)
         }
     }
 
-    fun updateItem(item: TodoItem, title: String, hour: Int, minute: Int, rarity: TaskRarity = item.rarity) {
+    fun updateItem(item: TodoItem, title: String, kind: NodeKind, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
         if (title.isBlank()) return
         val now = Clock.System.now().toEpochMilliseconds()
-        val scheduledTimeMinutes = RecurringTaskScheduler.minutesFromHourMinute(hour, minute)
         viewModelScope.launch {
             repo.upsert(
                 item.copy(
-                    title = title.trim(),
-                    scheduledTimeMinutes = scheduledTimeMinutes,
-                    nextDueAt = RecurringTaskScheduler.nextDueAt(scheduledTimeMinutes, now),
-                    rarity = rarity,
+                    title = if (item.id == DAY_ROOT_ID) item.title else title.trim(),
+                    kind = if (item.id == DAY_ROOT_ID) item.kind else kind,
+                    explicitScheduledTimeMinutes = if (item.id == DAY_ROOT_ID) (explicitScheduledTimeMinutes ?: item.explicitScheduledTimeMinutes) else explicitScheduledTimeMinutes,
+                    explicitRarity = if (item.id == DAY_ROOT_ID) (explicitRarity ?: item.explicitRarity) else explicitRarity,
                     updatedAt = now,
                 )
             )
         }
     }
 
-    fun markSuccess(item: TodoItem) = advanceItem(item, succeeded = true)
+    fun toggleExpanded(id: String, expanded: Boolean? = null) {
+        viewModelScope.launch {
+            val item = repo.getById(id) ?: return@launch
+            repo.upsert(item.copy(isExpanded = expanded ?: !item.isExpanded, updatedAt = Clock.System.now().toEpochMilliseconds()))
+        }
+    }
 
-    fun markFail(item: TodoItem) = advanceItem(item, outcomeType = RankingSystem.OutcomeType.MANUAL_SKIP)
+    fun markSuccess(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.SUCCESS)
 
-    private fun advanceItem(item: TodoItem, succeeded: Boolean) =
-        advanceItem(item, if (succeeded) RankingSystem.OutcomeType.SUCCESS else RankingSystem.OutcomeType.TIMEOUT_FAIL)
+    fun markFail(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.MANUAL_SKIP)
 
     private fun advanceItem(item: TodoItem, outcomeType: RankingSystem.OutcomeType) {
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
-            val current = repo.getById(item.id) ?: return@launch
-            val basePoints = RankingSystem.basePointsByTask(repo.getAllItems())[current.id] ?: 0
+            val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+            val current = currentItems.firstOrNull { it.id == item.id } ?: return@launch
+            val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
             val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.value.rankTargetMmr).copy(updatedAt = now)
             repo.setProfile(updatedProfile)
             profile.value = updatedProfile
-            val normalized = RecurringTaskScheduler.rollForwardIfOverdue(current, now)
-            repo.upsert(
-                normalized.copy(
-                    nextDueAt = RecurringTaskScheduler.advanceToNextDay(
-                        normalized.scheduledTimeMinutes,
-                        normalized.nextDueAt,
-                    ),
-                    updatedAt = now,
-                )
-            )
+            val nextDue = current.nextDueAt?.let {
+                RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
+            } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now)
+            repo.upsert(current.copy(nextDueAt = nextDue, updatedAt = now))
         }
     }
 
     fun deleteItem(id: String) {
+        if (id == DAY_ROOT_ID) return
         viewModelScope.launch {
-            repo.softDelete(id, Clock.System.now().toEpochMilliseconds())
+            repo.softDeleteSubtree(id, Clock.System.now().toEpochMilliseconds())
         }
     }
 
     fun refreshOverdueTasks() {
         viewModelScope.launch {
             val now = Clock.System.now().toEpochMilliseconds()
+            val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
             var currentProfile = repo.getProfile()
-            val basePoints = RankingSystem.basePointsByTask(repo.getAllItems())
-            repo.getAllItems()
-                .filter { !it.deleted }
-                .forEach { item ->
-                    if (item.nextDueAt <= now) {
-                        currentProfile = RankingSystem.applyOutcome(
-                            currentProfile,
-                            basePoints[item.id] ?: 0,
-                            RankingSystem.OutcomeType.TIMEOUT_FAIL,
-                            settings.value.rankTargetMmr,
-                        ).copy(updatedAt = now)
-                        repo.setProfile(currentProfile)
-                    }
-                    val normalized = RecurringTaskScheduler.rollForwardIfOverdue(item, now)
-                    if (normalized.updatedAt == now) {
-                        repo.upsert(normalized)
-                    }
+            val basePoints = RankingSystem.basePointsByTask(currentItems)
+            TaskTree.actionableLeafTasks(currentItems).forEach { item ->
+                if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
+                    currentProfile = RankingSystem.applyOutcome(
+                        currentProfile,
+                        basePoints[item.id] ?: 0,
+                        RankingSystem.OutcomeType.TIMEOUT_FAIL,
+                        settings.value.rankTargetMmr,
+                    ).copy(updatedAt = now)
+                    repo.setProfile(currentProfile)
+                    repo.upsert(item.copy(nextDueAt = RecurringTaskScheduler.nextDueAt(item.effectiveScheduledTimeMinutes, now), updatedAt = now))
                 }
+            }
             profile.value = currentProfile
         }
     }
@@ -215,14 +232,10 @@ class TodoListViewModel(
     }
 
     private fun loadProfile() {
-        viewModelScope.launch {
-            profile.value = repo.getProfile()
-        }
+        viewModelScope.launch { profile.value = repo.getProfile() }
     }
 
     private fun loadSettings() {
-        viewModelScope.launch {
-            settings.value = repo.getSettings()
-        }
+        viewModelScope.launch { settings.value = repo.getSettings() }
     }
 }

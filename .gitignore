@@ -34,3 +34,5 @@ captures/
 
 # Node (if any tooling)
 node_modules/
+artifacts/
+webApp/build/

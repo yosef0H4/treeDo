@@ -1,11 +1,14 @@
 package com.todo
 
 import com.todo.model.Rank
+import com.todo.model.DAY_ROOT_ID
+import com.todo.model.NodeKind
 import com.todo.model.RankingProfile
 import com.todo.model.RankingSystem
 import com.todo.model.RankingSystem.OutcomeType
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
+import com.todo.model.TaskTree
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -13,10 +16,13 @@ import kotlin.test.assertTrue
 class RankingSystemTest {
     @Test
     fun splitsPoolByRarityWeight() {
-        val items = listOf(
-            TodoItem("a", "A", 60, 1000, TaskRarity.RARE, createdAt = 1, updatedAt = 1),
-            TodoItem("b", "B", 120, 1000, TaskRarity.RARE, createdAt = 1, updatedAt = 1),
-            TodoItem("c", "C", 180, 1000, TaskRarity.COMMON, createdAt = 1, updatedAt = 1),
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("a", "A", time = 60, dueAt = 1000, rarity = TaskRarity.RARE),
+                testTask("b", "B", time = 120, dueAt = 1000, rarity = TaskRarity.RARE),
+                testTask("c", "C", time = 180, dueAt = 1000, rarity = TaskRarity.COMMON),
+            ),
+            now = 1,
         )
         val points = RankingSystem.basePointsByTask(items)
         assertEquals(1000, points["a"])

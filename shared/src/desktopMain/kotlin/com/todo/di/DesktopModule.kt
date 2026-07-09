@@ -2,15 +2,15 @@ package com.todo.di
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.todo.db.TodoDatabase
-import org.koin.dsl.module
 import java.io.File
 import java.sql.DriverManager
+import org.koin.dsl.module
 
-fun desktopModule(dbPath: String = "${System.getProperty("user.home")}/.todo/todo.db") = module {
+fun desktopModule(dbPath: String = desktopDbPath()) = module {
     single {
         val file = File(dbPath)
         file.parentFile?.mkdirs()
-        if (file.exists() && !hasRecurringTaskSchema(dbPath)) {
+        if (file.exists() && !hasSupportedSchema(dbPath)) {
             file.delete()
         }
         val isNew = !file.exists()
@@ -20,7 +20,7 @@ fun desktopModule(dbPath: String = "${System.getProperty("user.home")}/.todo/tod
     }
 }
 
-private fun hasRecurringTaskSchema(dbPath: String): Boolean {
+private fun hasSupportedSchema(dbPath: String): Boolean {
     val url = "jdbc:sqlite:$dbPath"
     return runCatching {
         DriverManager.getConnection(url).use { connection ->
@@ -30,9 +30,30 @@ private fun hasRecurringTaskSchema(dbPath: String): Boolean {
                         while (resultSet.next()) {
                             add(resultSet.getString("name"))
                         }
-                    }.containsAll(setOf("scheduledTimeMinutes", "nextDueAt", "rarity"))
+                    }.containsAll(
+                        setOf(
+                            "id",
+                            "parentId",
+                            "title",
+                            "kind",
+                            "explicitScheduledTimeMinutes",
+                            "effectiveScheduledTimeMinutes",
+                            "nextDueAt",
+                            "explicitRarity",
+                            "effectiveRarity",
+                            "isExpanded",
+                            "deleted",
+                            "createdAt",
+                            "updatedAt",
+                            "syncedAt",
+                        ),
+                    )
                 }
             }
         }
     }.getOrDefault(false)
 }
+
+private fun desktopDbPath(): String =
+    System.getenv("TODO_DESKTOP_DB_PATH")?.takeIf { it.isNotBlank() }
+        ?: "${System.getProperty("user.home")}/.todo/todo.db"

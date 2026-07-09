@@ -7,7 +7,6 @@ import com.todo.model.AppSettings
 import com.todo.model.RankingProfile
 import com.todo.model.SyncPullResponse
 import com.todo.model.TaskRarity
-import com.todo.model.TodoItem
 import com.todo.repository.TodoRepository
 import com.todo.sync.SyncEngine
 import io.ktor.client.HttpClient
@@ -29,7 +28,8 @@ class SyncEngineTest {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         TodoDatabase.Schema.create(driver)
         val repo = TodoRepository(TodoDatabase(driver))
-        repo.upsert(TodoItem(id = "x", title = "Old", scheduledTimeMinutes = 60, nextDueAt = 1000, rarity = TaskRarity.COMMON, createdAt = 1, updatedAt = 1))
+        repo.ensureDayRoot()
+        repo.upsert(testTask(id = "x", title = "Old", time = 60, dueAt = 1000, rarity = TaskRarity.COMMON))
         val json = Json { ignoreUnknownKeys = true }
         val client = HttpClient(MockEngine) {
             install(ContentNegotiation) { json(json) }
@@ -40,7 +40,7 @@ class SyncEngineTest {
                             json.encodeToString(
                                 SyncPullResponse.serializer(),
                                 SyncPullResponse(
-                                    items = listOf(TodoItem(id = "x", title = "New", scheduledTimeMinutes = 120, nextDueAt = 2000, rarity = TaskRarity.MYTHIC, createdAt = 1, updatedAt = 2)),
+                                    items = listOf(testTask(id = "x", title = "New", time = 120, dueAt = 2000, rarity = TaskRarity.MYTHIC, updatedAt = 2)),
                                     profile = RankingProfile(rank = Rank.SILVER, rankMmr = 12, updatedAt = 3),
                                     settings = AppSettings(rankTargetMmr = 9000, updatedAt = 5),
                                     serverTime = 4,
@@ -59,7 +59,7 @@ class SyncEngineTest {
         SyncEngine(repo, client, "http://test").sync()
 
         assertEquals("New", repo.getById("x")?.title)
-        assertEquals(TaskRarity.MYTHIC, repo.getById("x")?.rarity)
+        assertEquals(TaskRarity.MYTHIC, repo.getById("x")?.effectiveRarity)
         assertEquals(Rank.SILVER, repo.getProfile().rank)
         assertEquals(9000, repo.getSettings().rankTargetMmr)
     }

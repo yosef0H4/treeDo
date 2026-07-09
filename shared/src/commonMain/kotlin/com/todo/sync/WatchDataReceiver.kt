@@ -2,19 +2,20 @@ package com.todo.sync
 
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.RankingSystem
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
-import com.todo.repository.TodoRepository
+import com.todo.repository.TodoStore
 import com.todo.wear.WatchCommandSender
 import kotlin.time.Clock
 
-class WatchDataReceiver(private val repo: TodoRepository) {
+class WatchDataReceiver(private val repo: TodoStore) {
     suspend fun applyItems(items: List<TodoItem>) {
-        items.forEach { repo.upsert(it) }
+        repo.replaceAll(TaskTree.ensureDayRoot(items))
     }
 }
 
 class WatchActionHandler(
-    private val repo: TodoRepository,
+    private val repo: TodoStore,
     private val commandSender: WatchCommandSender,
 ) {
     suspend fun markSuccess(item: TodoItem) {
@@ -29,16 +30,16 @@ class WatchActionHandler(
 
     private suspend fun advanceLocally(item: TodoItem, outcomeType: RankingSystem.OutcomeType) {
         val now = Clock.System.now().toEpochMilliseconds()
-        val basePoints = RankingSystem.basePointsByTask(repo.getAllItems())[item.id] ?: 0
+        val allItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+        val current = allItems.firstOrNull { it.id == item.id } ?: return
+        val basePoints = RankingSystem.basePointsByTask(allItems)[item.id] ?: 0
         val settings = repo.getSettings()
         repo.setProfile(RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.rankTargetMmr).copy(updatedAt = now))
-        val normalized = RecurringTaskScheduler.rollForwardIfOverdue(item, now)
         repo.upsert(
-            normalized.copy(
-                nextDueAt = RecurringTaskScheduler.advanceToNextDay(
-                    normalized.scheduledTimeMinutes,
-                    normalized.nextDueAt,
-                ),
+            current.copy(
+                nextDueAt = current.nextDueAt?.let {
+                    RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
+                } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now),
                 updatedAt = now,
             )
         )

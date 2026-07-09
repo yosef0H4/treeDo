@@ -27,10 +27,15 @@ fun Routing.syncRoutes() {
                     if (existing == null) {
                         TodoTable.insert {
                             it[id] = item.id
+                            it[parentId] = item.parentId
                             it[title] = item.title
-                            it[scheduledTimeMinutes] = item.scheduledTimeMinutes
+                            it[kind] = item.kind.name
+                            it[explicitScheduledTimeMinutes] = item.explicitScheduledTimeMinutes
+                            it[effectiveScheduledTimeMinutes] = item.effectiveScheduledTimeMinutes
                             it[nextDueAt] = item.nextDueAt
-                            it[rarity] = item.rarity.name
+                            it[explicitRarity] = item.explicitRarity?.name
+                            it[effectiveRarity] = item.effectiveRarity.name
+                            it[isExpanded] = item.isExpanded
                             it[deleted] = item.deleted
                             it[createdAt] = item.createdAt
                             it[updatedAt] = item.updatedAt
@@ -38,10 +43,15 @@ fun Routing.syncRoutes() {
                         }
                     } else if (item.updatedAt > existing[TodoTable.updatedAt]) {
                         TodoTable.update({ TodoTable.id eq item.id }) {
+                            it[parentId] = item.parentId
                             it[title] = item.title
-                            it[scheduledTimeMinutes] = item.scheduledTimeMinutes
+                            it[kind] = item.kind.name
+                            it[explicitScheduledTimeMinutes] = item.explicitScheduledTimeMinutes
+                            it[effectiveScheduledTimeMinutes] = item.effectiveScheduledTimeMinutes
                             it[nextDueAt] = item.nextDueAt
-                            it[rarity] = item.rarity.name
+                            it[explicitRarity] = item.explicitRarity?.name
+                            it[effectiveRarity] = item.effectiveRarity.name
+                            it[isExpanded] = item.isExpanded
                             it[deleted] = item.deleted
                             it[updatedAt] = item.updatedAt
                             it[syncedAt] = serverTime
@@ -93,10 +103,15 @@ fun Routing.syncRoutes() {
                     .map {
                         TodoItem(
                             id = it[TodoTable.id].value,
+                            parentId = it[TodoTable.parentId],
                             title = it[TodoTable.title],
-                            scheduledTimeMinutes = it[TodoTable.scheduledTimeMinutes],
+                            kind = NodeKind.valueOf(it[TodoTable.kind]),
+                            explicitScheduledTimeMinutes = it[TodoTable.explicitScheduledTimeMinutes],
+                            effectiveScheduledTimeMinutes = it[TodoTable.effectiveScheduledTimeMinutes],
                             nextDueAt = it[TodoTable.nextDueAt],
-                            rarity = TaskRarity.valueOf(it[TodoTable.rarity]),
+                            explicitRarity = it[TodoTable.explicitRarity]?.let(TaskRarity::valueOf),
+                            effectiveRarity = TaskRarity.valueOf(it[TodoTable.effectiveRarity]),
+                            isExpanded = it[TodoTable.isExpanded],
                             deleted = it[TodoTable.deleted],
                             createdAt = it[TodoTable.createdAt],
                             updatedAt = it[TodoTable.updatedAt],

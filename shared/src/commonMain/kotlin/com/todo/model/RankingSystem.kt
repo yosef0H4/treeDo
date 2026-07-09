@@ -24,12 +24,42 @@ object RankingSystem {
 
     fun basePointsByTask(items: List<TodoItem>): Map<String, Int> {
         val active = items.filter { !it.deleted }
-        val totalWeight = active.sumOf { it.rarity.weight }
-        if (totalWeight <= 0) return active.associate { it.id to 0 }
-        return active.associate { item ->
-            val points = if (item.rarity.weight == 0) 0 else ((TASK_POINT_POOL * item.rarity.weight) / totalWeight).toInt()
-            item.id to points
+        val byParent = active.groupBy { it.parentId }
+        val result = mutableMapOf<String, Int>()
+
+        fun scoringEntities(parentId: String): List<TodoItem> =
+            byParent[parentId].orEmpty().flatMap { child ->
+                val hasChildren = !byParent[child.id].isNullOrEmpty()
+                when {
+                    child.kind == NodeKind.FOLDER -> scoringEntities(child.id)
+                    child.id == DAY_ROOT_ID -> scoringEntities(child.id)
+                    child.kind == NodeKind.TASK && hasChildren -> listOf(child)
+                    child.kind == NodeKind.TASK -> listOf(child)
+                    else -> emptyList()
+                }
+            }
+
+        fun distribute(parentId: String, budget: Int) {
+            val entities = scoringEntities(parentId)
+            val totalWeight = entities.sumOf { it.effectiveRarity.weight }
+            entities.forEach { entity ->
+                val share = if (totalWeight <= 0 || entity.effectiveRarity.weight == 0) 0 else ((budget.toDouble() * entity.effectiveRarity.weight) / totalWeight).toInt()
+                val hasChildren = !byParent[entity.id].isNullOrEmpty()
+                if (entity.kind == NodeKind.TASK && hasChildren) {
+                    distribute(entity.id, share)
+                } else {
+                    result[entity.id] = (result[entity.id] ?: 0) + share
+                }
+            }
         }
+
+        if (active.any { it.id == DAY_ROOT_ID }) {
+            distribute(DAY_ROOT_ID, TASK_POINT_POOL.toInt())
+        }
+        TaskTree.actionableLeafTasks(active).forEach {
+            if (result[it.id] == null) result[it.id] = 0
+        }
+        return result
     }
 
     fun applyOutcome(profile: RankingProfile, basePoints: Int, outcomeType: OutcomeType, rankTargetMmr: Int = DEFAULT_RANK_TARGET_MMR): RankingProfile {

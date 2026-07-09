@@ -1,7 +1,6 @@
 package com.todo.model
 
 import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
@@ -9,6 +8,7 @@ import kotlinx.datetime.plus
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 object RecurringTaskScheduler {
     fun nextDueAt(
@@ -42,10 +42,11 @@ object RecurringTaskScheduler {
         nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
         timeZone: TimeZone = TimeZone.currentSystemDefault(),
     ): TodoItem {
-        if (item.deleted || item.nextDueAt > nowMillis) return item
-        var nextDueAt = item.nextDueAt
+        val dueAt = item.nextDueAt ?: return item
+        if (item.deleted || dueAt > nowMillis) return item
+        var nextDueAt = dueAt
         while (nextDueAt <= nowMillis) {
-            nextDueAt = advanceToNextDay(item.scheduledTimeMinutes, nextDueAt, timeZone)
+            nextDueAt = advanceToNextDay(item.effectiveScheduledTimeMinutes, nextDueAt, timeZone)
         }
         return item.copy(nextDueAt = nextDueAt, updatedAt = nowMillis)
     }
@@ -63,7 +64,8 @@ object RecurringTaskScheduler {
             0 -> 12
             else -> h
         }
-        return "%d:%02d %s".format(hour12, minute, suffix)
+        val minuteText = minute.toString().padStart(2, '0')
+        return "$hour12:$minuteText $suffix"
     }
 
     fun formatCountdown(

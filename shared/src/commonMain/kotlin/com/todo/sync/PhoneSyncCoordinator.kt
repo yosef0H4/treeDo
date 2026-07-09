@@ -2,13 +2,14 @@ package com.todo.sync
 
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.RankingSystem
-import com.todo.repository.TodoRepository
+import com.todo.model.TaskTree
+import com.todo.repository.TodoStore
 import com.todo.wear.WearDataPusher
 import kotlin.time.Clock
 
 class PhoneSyncCoordinator(
     private val syncEngine: Syncer,
-    private val repo: TodoRepository,
+    private val repo: TodoStore,
     private val wearPusher: WearDataPusher,
 ) : Syncer {
     override suspend fun sync() = syncAll()
@@ -33,16 +34,16 @@ class PhoneSyncCoordinator(
     private suspend fun applyWatchOutcome(itemId: String, outcomeType: RankingSystem.OutcomeType) {
         val item = repo.getById(itemId) ?: return
         val now = Clock.System.now().toEpochMilliseconds()
-        val basePoints = RankingSystem.basePointsByTask(repo.getAllItems())[item.id] ?: 0
+        val allItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+        val current = allItems.firstOrNull { it.id == itemId } ?: return
+        val basePoints = RankingSystem.basePointsByTask(allItems)[item.id] ?: 0
         val settings = repo.getSettings()
         repo.setProfile(RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.rankTargetMmr).copy(updatedAt = now))
-        val normalized = RecurringTaskScheduler.rollForwardIfOverdue(item, now)
         repo.upsert(
-            normalized.copy(
-                nextDueAt = RecurringTaskScheduler.advanceToNextDay(
-                    normalized.scheduledTimeMinutes,
-                    normalized.nextDueAt,
-                ),
+            current.copy(
+                nextDueAt = current.nextDueAt?.let {
+                    RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
+                } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now),
                 updatedAt = now,
             )
         )
