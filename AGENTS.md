@@ -16,6 +16,15 @@ Before making Compose architecture, state, layout, performance, navigation, anim
 
 Keep this as the single source of truth for Compose guidance. The generic/open-standard path is canonical. Claude uses the same skill through `.claude/skills/compose-expert`, which links back to `.agents/skills/compose-expert`.
 
+## Custom-drawn Compose UI (connector lines, custom indicators, etc.)
+
+Before writing or debugging any hand-drawn Compose geometry (tree/connector lines,
+custom indicators, anything beyond stock components), consult
+`.agents/skills/compose-custom-ui/SKILL.md` (linked at `.claude/skills/compose-custom-ui`).
+It documents specific, previously-hit failure modes in this codebase — modifier-order bugs
+that silently absorb padding, decoration modifiers that accidentally participate in layout,
+and stale `onGloballyPositioned` state — plus the debugging method that resolved them.
+
 ## Build safety
 
 Never run a full `./gradlew build` or other whole-project aggregate build/lint task in this repo. It has crashed the machine before from resource pressure.

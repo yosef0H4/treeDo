@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +76,7 @@ import com.todo.ui.theme.railMonoFamily
 import com.todo.ui.theme.railRarityColor
 import com.todo.ui.theme.railSansFamily
 import com.todo.ui.theme.railSerifFamily
+import com.todo.viewmodel.EditorTaskUi
 import com.todo.viewmodel.MainTaskUi
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.UiState
@@ -143,15 +145,6 @@ fun TodoScreen(
 
     MaterialTheme(colorScheme = RailDarkScheme) {
         Box(Modifier.fillMaxSize().background(RailColors.bg)) {
-            // Right-edge time rail — the app's structural spine, on the thumb side.
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 25.dp)
-                    .width(2.dp)
-                    .fillMaxHeight()
-                    .background(RailColors.rail),
-            )
             Column(Modifier.fillMaxSize()) {
                 RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, sans = sans, serif = serif, mono = mono)
                 if (uiState.mode == ScreenMode.MAIN) {
@@ -360,6 +353,44 @@ private fun RailMainRow(row: MainTaskUi, isNext: Boolean, serif: FontFamily, san
     }
 }
 
+private enum class ConnectorSegment {
+    TopToCenter,
+    CenterToBottom,
+    Full,
+}
+
+/**
+ * Deterministic, index-only tree geometry — no pixel measurement. Each lane's trunk is
+ * shared by every child of the same parent, running from the topmost child's row down to
+ * the parent's own row.
+ */
+private fun buildConnectorMap(rows: List<EditorTaskUi>): Map<Int, Map<Int, ConnectorSegment>> {
+    data class Key(val laneDepth: Int, val parentIndex: Int)
+
+    val startByKey = mutableMapOf<Key, Int>()
+    rows.forEachIndexed { index, row ->
+        if (row.depth > 0) {
+            val parentIndex = (index + 1 until rows.size).firstOrNull { rows[it].depth == row.depth - 1 } ?: return@forEachIndexed
+            val key = Key(row.depth - 1, parentIndex)
+            val existing = startByKey[key]
+            if (existing == null || index < existing) startByKey[key] = index
+        }
+    }
+
+    val byRow = mutableMapOf<Int, MutableMap<Int, ConnectorSegment>>()
+    startByKey.forEach { (key, start) ->
+        for (rowIndex in start..key.parentIndex) {
+            val segment = when (rowIndex) {
+                start -> ConnectorSegment.CenterToBottom
+                key.parentIndex -> ConnectorSegment.TopToCenter
+                else -> ConnectorSegment.Full
+            }
+            byRow.getOrPut(rowIndex) { mutableMapOf() }[key.laneDepth] = segment
+        }
+    }
+    return byRow
+}
+
 @Composable
 private fun RailEditorTree(
     uiState: UiState,
@@ -370,16 +401,18 @@ private fun RailEditorTree(
     sans: FontFamily,
     mono: FontFamily,
 ) {
-    LazyColumn(
-        Modifier.fillMaxSize().padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.Bottom),
-    ) {
-        items(uiState.editorItems, key = { it.item.id }) { row ->
+    val laneStep = 34.dp
+    val baseLaneOffset = 25.dp
+    val maxDepth = uiState.editorItems.maxOfOrNull { it.depth } ?: 0
+    val laneAreaWidth = 50.dp + (maxDepth * laneStep.value).dp
+    val connectorMap = remember(uiState.editorItems) { buildConnectorMap(uiState.editorItems) }
+
+    Column(Modifier.fillMaxSize().padding(bottom = 24.dp), verticalArrangement = Arrangement.Bottom) {
+        uiState.editorItems.forEachIndexed { index, row ->
             val rc = railRarityColor(row.rarityToken)
-            val isChild = row.depth > 0
-            val connectorDepth = row.depth.coerceAtLeast(0)
-            val iconLaneWidth = (50 + (connectorDepth * 28)).dp
-            val connectorWidth = if (connectorDepth > 0) (20 + ((connectorDepth - 1) * 28)).dp else 0.dp
+            val laneOffset = baseLaneOffset + (row.depth * laneStep.value).dp
+            val iconSize = if (!row.isLeafTask) 46.dp else 38.dp
+            val iconFontSize = if (!row.isLeafTask) 19.sp else 15.sp
             val toggleModifier = if (row.canExpand) {
                 Modifier.clickable { onToggleExpanded(row.item.id) }
             } else {
@@ -420,27 +453,38 @@ private fun RailEditorTree(
                         Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(15.dp))
                     }
                 }
-                Box(Modifier.width(iconLaneWidth).then(toggleModifier), contentAlignment = Alignment.CenterStart) {
-                    if (isChild) {
-                        Box(
-                            Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 25.dp)
-                                .width(connectorWidth)
-                                .height(2.dp)
-                                .background(RailColors.rail),
-                        )
+                val rowSegments = connectorMap[index].orEmpty()
+                val connectorModifier = Modifier.drawBehind {
+                    val stroke = 2.dp.toPx()
+                    // Rows are separated by vertical padding; extend trunk segments past the
+                    // row bounds so adjacent rows' segments meet and read as one line.
+                    val bleed = 40.dp.toPx()
+                    val centerY = size.height / 2f
+                    fun laneX(depth: Int): Float = size.width - (baseLaneOffset + (depth * laneStep.value).dp).toPx()
+                    rowSegments.forEach { (laneDepth, segment) ->
+                        val x = laneX(laneDepth)
+                        when (segment) {
+                            ConnectorSegment.Full -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, size.height + bleed), stroke)
+                            ConnectorSegment.CenterToBottom -> drawLine(RailColors.rail, Offset(x, centerY), Offset(x, size.height + bleed), stroke)
+                            ConnectorSegment.TopToCenter -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, centerY), stroke)
+                        }
                     }
+                    if (row.depth > 0) {
+                        drawLine(RailColors.rail, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), stroke)
+                    }
+                }
+                Box(Modifier.width(laneAreaWidth).then(connectorModifier).then(toggleModifier), contentAlignment = Alignment.CenterEnd) {
                     Box(
                         Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = laneOffset - (iconSize / 2))
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .size(if (!row.isLeafTask) 46.dp else 38.dp)
+                            .size(iconSize)
                             .clip(CircleShape)
-                            .background(RailColors.node)
-                            .align(if (isChild) Alignment.CenterStart else Alignment.Center),
+                            .background(RailColors.node),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(row.item.icon, fontSize = if (!row.isLeafTask) 19.sp else 15.sp)
+                        Text(row.item.icon, fontSize = iconFontSize)
                     }
                 }
             }
