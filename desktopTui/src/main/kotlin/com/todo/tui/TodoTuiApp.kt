@@ -17,6 +17,7 @@ import com.jakewharton.mosaic.ui.Text
 import com.jakewharton.mosaic.ui.TextStyle
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
+import com.todo.model.DEFAULT_ICON
 import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
@@ -83,8 +84,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity ->
                 val explicitTime = if (hasTimeout) parseTimeout(timeout)?.let { (h, m) -> h * 60 + m } else null
                 if (hasTimeout && explicitTime == null) return@onTodoKeyEvent
-                if (item == null) viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, explicitTime, rarity)
-                else viewModel.updateItem(item, title, kind, explicitTime, rarity)
+                if (item == null) viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, DEFAULT_ICON, explicitTime, rarity)
+                else viewModel.updateItem(item, title, kind, item.icon, explicitTime, rarity)
                 mode = InputMode.Browsing
             },
             onOpenSettings = { mode = InputMode.EditingSettings(uiState.settings.rankTargetMmr.toString()) },

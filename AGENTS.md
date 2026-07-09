@@ -20,6 +20,10 @@ Keep this as the single source of truth for Compose guidance. The generic/open-s
 
 Never run a full `./gradlew build` or other whole-project aggregate build/lint task in this repo. It has crashed the machine before from resource pressure.
 
+Never run multiple Gradle tasks in parallel in this repo. Only run one Gradle invocation at a time.
+
+After any resource-related freeze or heavy slowdown, prefer scoped Gradle commands with `--no-daemon` for verification to avoid leaving multiple hot Gradle/Kotlin processes around.
+
 Always scope Gradle invocations to the smallest task set needed, for example:
 
 - `./gradlew :desktopTui:compileKotlin`

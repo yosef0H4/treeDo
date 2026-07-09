@@ -66,6 +66,7 @@ private fun testNode(
     id = id,
     parentId = parentId,
     title = title,
+    icon = "📁",
     kind = NodeKind.FOLDER,
     explicitScheduledTimeMinutes = time,
     effectiveScheduledTimeMinutes = time ?: 60,

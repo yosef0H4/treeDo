@@ -2,6 +2,7 @@ CREATE TABLE TodoItem (
     id TEXT NOT NULL PRIMARY KEY,
     parentId TEXT,
     title TEXT NOT NULL,
+    icon TEXT NOT NULL,
     kind TEXT NOT NULL,
     explicitScheduledTimeMinutes INTEGER,
     effectiveScheduledTimeMinutes INTEGER NOT NULL,
@@ -31,6 +32,7 @@ INSERT OR REPLACE INTO TodoItem(
     id,
     parentId,
     title,
+    icon,
     kind,
     explicitScheduledTimeMinutes,
     effectiveScheduledTimeMinutes,
@@ -43,7 +45,7 @@ INSERT OR REPLACE INTO TodoItem(
     updatedAt,
     syncedAt
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 deleteById:
 UPDATE TodoItem SET deleted = 1, updatedAt = ? WHERE id = ?;

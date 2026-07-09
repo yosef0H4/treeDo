@@ -5,6 +5,8 @@ import kotlinx.serialization.Serializable
 
 const val DAY_ROOT_ID = "day-root"
 const val DAY_ROOT_TITLE = "Day"
+const val DEFAULT_ICON = "📌"
+const val DAY_ROOT_ICON = "☀️"
 
 @Serializable
 enum class TaskRarity(val weight: Int) {
@@ -51,6 +53,7 @@ data class TodoItem(
     val id: String,
     val parentId: String?,
     val title: String,
+    val icon: String,
     val kind: NodeKind,
     val explicitScheduledTimeMinutes: Int?,
     val effectiveScheduledTimeMinutes: Int,

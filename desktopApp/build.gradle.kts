@@ -22,6 +22,7 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(compose.material3)
                 implementation(compose.materialIconsExtended)
+                implementation(compose.components.resources)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.koin.core)
                 implementation(libs.koin.compose)
@@ -41,6 +42,12 @@ kotlin {
             }
         }
     }
+}
+
+compose.resources {
+    publicResClass = false
+    packageOfResClass = "com.todo.desktop.generated.resources"
+    generateResClass = org.jetbrains.compose.resources.ResourcesExtension.ResourceClassGeneration.Always
 }
 
 compose.desktop {

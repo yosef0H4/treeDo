@@ -108,8 +108,8 @@ class TodoListViewModel(
         mode.value = screenMode
     }
 
-    fun addItem(parentId: String, kind: NodeKind, title: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
-        if (title.isBlank()) return
+    fun addItem(parentId: String, kind: NodeKind, title: String, icon: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
+        if (title.isBlank() || icon.isBlank()) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
             val current = TaskTree.ensureDayRoot(repo.getAllItems(), now)
@@ -121,6 +121,7 @@ class TodoListViewModel(
                     id = uuid4().toString(),
                     parentId = parentId,
                     title = title.trim(),
+                    icon = icon.trim(),
                     kind = kind,
                     explicitScheduledTimeMinutes = explicitScheduledTimeMinutes,
                     effectiveScheduledTimeMinutes = resolvedTime,
@@ -136,13 +137,14 @@ class TodoListViewModel(
         }
     }
 
-    fun updateItem(item: TodoItem, title: String, kind: NodeKind, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
-        if (title.isBlank()) return
+    fun updateItem(item: TodoItem, title: String, kind: NodeKind, icon: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
+        if (title.isBlank() || icon.isBlank()) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
             repo.upsert(
                 item.copy(
                     title = if (item.id == DAY_ROOT_ID) item.title else title.trim(),
+                    icon = icon.trim(),
                     kind = if (item.id == DAY_ROOT_ID) item.kind else kind,
                     explicitScheduledTimeMinutes = if (item.id == DAY_ROOT_ID) (explicitScheduledTimeMinutes ?: item.explicitScheduledTimeMinutes) else explicitScheduledTimeMinutes,
                     explicitRarity = if (item.id == DAY_ROOT_ID) (explicitRarity ?: item.explicitRarity) else explicitRarity,

@@ -1,16 +1,25 @@
 package com.todo.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -21,41 +30,53 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
+import com.todo.model.DEFAULT_ICON
 import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
+import com.todo.ui.theme.RailColors
+import com.todo.ui.theme.railMonoFamily
+import com.todo.ui.theme.railRarityColor
+import com.todo.ui.theme.railSansFamily
+import com.todo.ui.theme.railSerifFamily
+import com.todo.viewmodel.MainTaskUi
 import com.todo.viewmodel.ScreenMode
-import com.todo.viewmodel.TodoListViewModel
 import com.todo.viewmodel.UiState
 
 enum class TimeInputMode {
@@ -74,9 +95,29 @@ private data class EditorDialogState(
     val parentId: String?,
     val item: TodoItem?,
     val title: String,
+    val icon: String,
     val kind: NodeKind,
     val explicitMinutes: Int?,
     val explicitRarity: TaskRarity?,
+)
+
+private sealed class RailSheet {
+    data class Edit(val state: EditorDialogState) : RailSheet()
+    object Settings : RailSheet()
+    object Hints : RailSheet()
+}
+
+private val RailDarkScheme = darkColorScheme(
+    primary = RailColors.green,
+    onPrimary = RailColors.bg,
+    background = RailColors.bg,
+    onBackground = RailColors.text,
+    surface = RailColors.sheet,
+    onSurface = RailColors.text,
+    surfaceVariant = RailColors.field,
+    onSurfaceVariant = RailColors.dim,
+    outline = RailColors.fieldBorder,
+    error = RailColors.danger,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,171 +130,338 @@ fun TodoScreen(
     onMarkSuccess: (TodoItem) -> Unit,
     onMarkFail: (TodoItem) -> Unit,
     onToggleExpanded: (String) -> Unit,
-    onAddItem: (String, NodeKind, String, Int?, TaskRarity?) -> Unit,
-    onUpdateItem: (TodoItem, String, NodeKind, Int?, TaskRarity?) -> Unit,
+    onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?) -> Unit,
+    onUpdateItem: (TodoItem, String, NodeKind, String, Int?, TaskRarity?) -> Unit,
     onDeleteItem: (String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
 ) {
-    var dialogState by remember { mutableStateOf<EditorDialogState?>(null) }
-    var settingsOpen by remember { mutableStateOf(false) }
+    var activeSheet by remember { mutableStateOf<RailSheet?>(null) }
+    val sans = railSansFamily()
+    val serif = railSerifFamily()
+    val mono = railMonoFamily()
 
-    MaterialTheme {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(if (uiState.mode == ScreenMode.MAIN) "Tasks" else "Editor") },
-                    actions = {
-                        IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync") }
-                        IconButton(onClick = { settingsOpen = true }) { Icon(Icons.Default.Settings, "Settings") }
-                        IconButton(onClick = onToggleMode) {
-                            Icon(
-                                if (uiState.mode == ScreenMode.MAIN) Icons.Default.Edit else Icons.AutoMirrored.Filled.List,
-                                "Switch mode",
-                            )
-                        }
-                    },
-                )
-            },
-        ) { padding ->
-            Column(Modifier.padding(padding).fillMaxSize()) {
+    MaterialTheme(colorScheme = RailDarkScheme) {
+        Box(Modifier.fillMaxSize().background(RailColors.bg)) {
+            // Right-edge time rail — the app's structural spine, on the thumb side.
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 25.dp)
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(RailColors.rail),
+            )
+            Column(Modifier.fillMaxSize()) {
+                RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, sans = sans, serif = serif, mono = mono)
                 if (uiState.mode == ScreenMode.MAIN) {
-                    RankHeader(uiState)
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(uiState.mainItems, key = { it.item.id }) { row ->
-                            ListItem(
-                                headlineContent = { Text(row.item.title) },
-                                supportingContent = { Text("${row.countdown} • ${row.basePoints} pts • ${row.rarityLabel}", color = rarityColor(row.rarityToken)) },
-                                trailingContent = {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        IconButton(onClick = { onMarkSuccess(row.item) }) { Icon(Icons.Default.Check, "Success") }
-                                        IconButton(onClick = { onMarkFail(row.item) }) { Icon(Icons.Default.SkipNext, "Skip") }
-                                    }
-                                },
-                            )
-                            if (config.showMainDividers) HorizontalDivider()
-                        }
-                    }
+                    RailMainList(uiState.mainItems, onMarkSuccess, onMarkFail, serif, sans, mono)
                 } else {
-                    val listContent: @Composable () -> Unit = {
-                        LazyColumn(
-                            modifier = if (config.bottomAnchorEditor) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
-                            verticalArrangement = if (config.bottomAnchorEditor) {
-                                Arrangement.spacedBy(8.dp, alignment = Alignment.Bottom)
-                            } else {
-                                Arrangement.spacedBy(8.dp)
-                            },
-                        ) {
-                            items(uiState.editorItems, key = { it.item.id }) { row ->
-                                ListItem(
-                                    modifier = Modifier.padding(start = (row.depth * 20).dp),
-                                    headlineContent = {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                            if (row.canExpand) {
-                                                IconButton(onClick = { onToggleExpanded(row.item.id) }) {
-                                                    Icon(if (row.item.isExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight, "Expand")
-                                                }
-                                            }
-                                            Text(
-                                                row.item.title,
-                                                modifier = Modifier.weight(1f).clickable {
-                                                    if (row.canExpand) onToggleExpanded(row.item.id)
-                                                },
-                                            )
-                                        }
-                                    },
-                                    supportingContent = {
-                                        Text(
-                                            "${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)} • ${row.basePoints} pts • ${row.rarityLabel}" +
-                                                if (!row.isLeafTask) " • ${if (row.item.kind == NodeKind.FOLDER) "Folder" else "Task"}" else "",
-                                            color = rarityColor(row.rarityToken),
-                                        )
-                                    },
-                                    trailingContent = {
-                                        Row {
-                                            IconButton(onClick = {
-                                                dialogState = EditorDialogState(row.item.id, null, "", NodeKind.TASK, null, null)
-                                            }) { Icon(Icons.Default.Add, "Add child") }
-                                            IconButton(onClick = {
-                                                dialogState = EditorDialogState(
-                                                    parentId = row.item.parentId,
-                                                    item = row.item,
-                                                    title = row.item.title,
-                                                    kind = row.item.kind,
-                                                    explicitMinutes = row.item.explicitScheduledTimeMinutes,
-                                                    explicitRarity = row.item.explicitRarity,
-                                                )
-                                            }) { Icon(Icons.Default.Edit, "Edit item") }
-                                        }
-                                    },
-                                )
-                                if (config.showEditorDividers) HorizontalDivider()
-                            }
-                        }
-                    }
-
-                    if (config.bottomAnchorEditor) {
-                        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomStart) {
-                            listContent()
-                        }
-                    } else {
-                        Box(Modifier.fillMaxSize().padding(16.dp)) { listContent() }
-                    }
+                    RailEditorTree(
+                        uiState = uiState,
+                        onToggleExpanded = onToggleExpanded,
+                        onAddChild = { parentId ->
+                            activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", DEFAULT_ICON, NodeKind.TASK, null, null))
+                        },
+                        onEdit = { item ->
+                            activeSheet = RailSheet.Edit(
+                                EditorDialogState(
+                                    parentId = item.parentId,
+                                    item = item,
+                                    title = item.title,
+                                    icon = item.icon,
+                                    kind = item.kind,
+                                    explicitMinutes = item.explicitScheduledTimeMinutes,
+                                    explicitRarity = item.explicitRarity,
+                                ),
+                            )
+                        },
+                        serif = serif,
+                        sans = sans,
+                        mono = mono,
+                    )
                 }
             }
         }
 
-        dialogState?.let { state ->
-            TaskDialog(
-                state = state,
+        when (val sheet = activeSheet) {
+            is RailSheet.Edit -> RailEditSheet(
+                state = sheet.state,
                 timeInputMode = config.timeInputMode,
                 openTimePicker = openTimePicker,
-                onDismiss = { dialogState = null },
+                onDismiss = { activeSheet = null },
                 onDelete = { item ->
                     item?.let { onDeleteItem(it.id) }
-                    dialogState = null
+                    activeSheet = null
                 },
-                onConfirm = { parentId, item, title, kind, explicitMinutes, explicitRarity ->
-                    if (item == null) onAddItem(parentId ?: DAY_ROOT_ID, kind, title, explicitMinutes, explicitRarity)
-                    else onUpdateItem(item, title, kind, explicitMinutes, explicitRarity)
-                    dialogState = null
+                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity ->
+                    if (item == null) onAddItem(parentId ?: DAY_ROOT_ID, kind, title, icon, explicitMinutes, explicitRarity)
+                    else onUpdateItem(item, title, kind, icon, explicitMinutes, explicitRarity)
+                    activeSheet = null
                 },
+                sans = sans,
+                mono = mono,
             )
-        }
-        if (settingsOpen) {
-            SettingsDialog(
+            is RailSheet.Settings -> RailSettingsSheet(
                 rankTargetMmr = uiState.settings.rankTargetMmr,
-                onDismiss = { settingsOpen = false },
+                onDismiss = { activeSheet = null },
                 onSave = {
                     onUpdateRankTargetMmr(it)
-                    settingsOpen = false
+                    activeSheet = null
                 },
+                onOpenHints = { activeSheet = RailSheet.Hints },
+                sans = sans,
+            )
+            is RailSheet.Hints -> RailHintsSheet(onDismiss = { activeSheet = null }, sans = sans)
+            null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun RailTopBar(
+    uiState: UiState,
+    onSync: () -> Unit,
+    onToggleMode: () -> Unit,
+    onSettings: () -> Unit,
+    sans: FontFamily,
+    serif: FontFamily,
+    mono: FontFamily,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp),
+    ) {
+        Text(uiState.rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }, color = RailColors.dim, fontFamily = serif, fontSize = 18.sp)
+        Spacer(Modifier.width(10.dp))
+        Text("· ${(uiState.rankProgress.progress * 100).toInt()}%", color = RailColors.faint, fontFamily = mono, fontSize = 13.sp)
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
+        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
+        IconButton(onClick = onToggleMode) {
+            Icon(
+                if (uiState.mode == ScreenMode.MAIN) Icons.Default.Edit else Icons.AutoMirrored.Filled.List,
+                "Switch mode",
+                tint = RailColors.text,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RankHeader(uiState: UiState) {
-    Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(uiState.rankProgress.rank.name.replace('_', ' '))
-            LinearProgressIndicator(progress = { uiState.rankProgress.progress }, modifier = Modifier.fillMaxWidth())
-            Text("${uiState.rankProgress.mmrRemaining} mmr left")
+private fun RailMainList(
+    mainItems: List<MainTaskUi>,
+    onMarkSuccess: (TodoItem) -> Unit,
+    onMarkFail: (TodoItem) -> Unit,
+    serif: FontFamily,
+    sans: FontFamily,
+    mono: FontFamily,
+) {
+    // Reverse so the next-due task renders at the bottom — closest to the thumb.
+    val stack = mainItems.asReversed()
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+        items(stack, key = { it.item.id }) { row ->
+            val isNext = row.item.id == mainItems.firstOrNull()?.item?.id
+            val dismissState = rememberSwipeToDismissBoxState(
+                confirmValueChange = { value ->
+                    when (value) {
+                        SwipeToDismissBoxValue.StartToEnd -> {
+                            onMarkSuccess(row.item)
+                            true
+                        }
+                        SwipeToDismissBoxValue.EndToStart -> {
+                            onMarkFail(row.item)
+                            true
+                        }
+                        SwipeToDismissBoxValue.Settled -> false
+                    }
+                },
+            )
+            SwipeToDismissBox(
+                state = dismissState,
+                backgroundContent = {
+                    val reveal by animateColorAsState(
+                        when (dismissState.targetValue) {
+                            SwipeToDismissBoxValue.StartToEnd -> RailColors.green.copy(alpha = 0.18f)
+                            SwipeToDismissBoxValue.EndToStart -> RailColors.faint.copy(alpha = 0.18f)
+                            SwipeToDismissBoxValue.Settled -> androidx.compose.ui.graphics.Color.Transparent
+                        },
+                        label = "swipeReveal",
+                    )
+                    Box(
+                        Modifier.fillMaxSize().background(reveal).padding(horizontal = 24.dp),
+                        contentAlignment = when (dismissState.targetValue) {
+                            SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                            else -> Alignment.CenterEnd
+                        },
+                    ) {
+                        when (dismissState.targetValue) {
+                            SwipeToDismissBoxValue.StartToEnd -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Check, "Success", tint = RailColors.green, modifier = Modifier.size(24.dp))
+                                Text("+${row.basePoints}", color = RailColors.green, fontFamily = mono, fontSize = 15.sp)
+                            }
+                            SwipeToDismissBoxValue.EndToStart -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("skip", color = RailColors.dim, fontFamily = mono, fontSize = 15.sp)
+                                Icon(Icons.Default.SkipNext, "Skip", tint = RailColors.dim, modifier = Modifier.size(24.dp))
+                            }
+                            SwipeToDismissBoxValue.Settled -> Unit
+                        }
+                    }
+                },
+            ) {
+                Box(Modifier.background(RailColors.bg)) {
+                    RailMainRow(row, isNext, serif, sans, mono)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun TaskDialog(
+private fun RailMainRow(row: MainTaskUi, isNext: Boolean, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
+    val rc = railRarityColor(row.rarityToken)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
+    ) {
+        Spacer(Modifier.width(24.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.End) {
+            Text(row.item.title, color = RailColors.text, fontFamily = serif, fontSize = 24.sp, textAlign = TextAlign.End)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (row.basePoints > 0) {
+                    Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (isNext) {
+                    Text(
+                        row.countdown,
+                        color = RailColors.bg, fontFamily = mono, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(RailColors.text).padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                } else {
+                    Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Box(Modifier.width(88.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .background(if (isNext) rc else RailColors.node)
+                    .then(Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(row.item.icon, fontSize = 21.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailEditorTree(
+    uiState: UiState,
+    onToggleExpanded: (String) -> Unit,
+    onAddChild: (String) -> Unit,
+    onEdit: (TodoItem) -> Unit,
+    serif: FontFamily,
+    sans: FontFamily,
+    mono: FontFamily,
+) {
+    LazyColumn(
+        Modifier.fillMaxSize().padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.Bottom),
+    ) {
+        items(uiState.editorItems, key = { it.item.id }) { row ->
+            val rc = railRarityColor(row.rarityToken)
+            val isChild = row.depth > 0
+            val connectorDepth = row.depth.coerceAtLeast(0)
+            val iconLaneWidth = (50 + (connectorDepth * 28)).dp
+            val connectorWidth = if (connectorDepth > 0) (20 + ((connectorDepth - 1) * 28)).dp else 0.dp
+            val toggleModifier = if (row.canExpand) {
+                Modifier.clickable { onToggleExpanded(row.item.id) }
+            } else {
+                Modifier
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
+            ) {
+                Spacer(Modifier.width(24.dp))
+                Column(
+                    modifier = Modifier.weight(1f).then(toggleModifier).padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text(
+                        row.item.title,
+                        color = RailColors.text,
+                        fontFamily = serif,
+                        fontSize = if (!row.isLeafTask) 22.sp else 18.sp,
+                        fontWeight = if (!row.isLeafTask) FontWeight.SemiBold else FontWeight.Normal,
+                        textAlign = TextAlign.End,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (row.basePoints > 0) Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes), color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+                        if (!row.isLeafTask) {
+                            Text(if (row.item.kind == NodeKind.FOLDER) "Folder" else "Task", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
+                        }
+                        if (row.canExpand) Text(if (row.item.isExpanded) "▾" else "▸", color = RailColors.dim, fontSize = 13.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { onAddChild(row.item.id) }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(15.dp))
+                    }
+                    IconButton(onClick = { onEdit(row.item) }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(15.dp))
+                    }
+                }
+                Box(Modifier.width(iconLaneWidth).then(toggleModifier), contentAlignment = Alignment.CenterStart) {
+                    if (isChild) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 25.dp)
+                                .width(connectorWidth)
+                                .height(2.dp)
+                                .background(RailColors.rail),
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .size(if (!row.isLeafTask) 46.dp else 38.dp)
+                            .clip(CircleShape)
+                            .background(RailColors.node)
+                            .align(if (isChild) Alignment.CenterStart else Alignment.Center),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(row.item.icon, fontSize = if (!row.isLeafTask) 19.sp else 15.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RailEditSheet(
     state: EditorDialogState,
     timeInputMode: TimeInputMode,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)?,
     onDismiss: () -> Unit,
     onDelete: (TodoItem?) -> Unit,
-    onConfirm: (String?, TodoItem?, String, NodeKind, Int?, TaskRarity?) -> Unit,
+    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?) -> Unit,
+    sans: FontFamily,
+    mono: FontFamily,
 ) {
     var title by remember(state) { mutableStateOf(state.title) }
+    var icon by remember(state) { mutableStateOf(state.icon) }
     var kind by remember(state) { mutableStateOf(state.kind) }
     var hasTime by remember(state) { mutableStateOf(state.item?.id == DAY_ROOT_ID || state.explicitMinutes != null) }
     var hour by remember(state) { mutableIntStateOf(state.explicitMinutes?.div(60) ?: 7) }
@@ -262,162 +470,206 @@ private fun TaskDialog(
     var rarity by remember(state) { mutableStateOf(state.explicitRarity) }
     val isRoot = state.item?.id == DAY_ROOT_ID
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (state.item == null) "Add item" else "Edit item") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(if (state.item == null) "Add" else "Edit", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+
+            // Icon is mandatory — any short string, not only emoji.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = icon,
+                    onValueChange = { icon = it.take(4) },
+                    label = { Text("Icon") },
+                    modifier = Modifier.width(96.dp),
+                    singleLine = true,
+                    isError = icon.isBlank(),
+                    colors = railFieldColors(),
+                )
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Name") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     singleLine = true,
                     enabled = !isRoot,
+                    colors = railFieldColors(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = kind == NodeKind.TASK, onClick = { if (!isRoot) kind = NodeKind.TASK }, label = { Text("Task") }, enabled = !isRoot)
-                    FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot)
-                }
-                when (timeInputMode) {
-                    TimeInputMode.NATIVE_PICKER -> {
-                        OutlinedButton(
-                            onClick = {
-                                val initial = explicitMinutes ?: (7 * 60)
-                                openTimePicker?.invoke(initial) {
-                                    explicitMinutes = it
-                                    hasTime = true
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(explicitMinutes?.let(RecurringTaskScheduler::formatEditorTime) ?: "No timeout")
-                        }
-                        if (!isRoot && explicitMinutes != null) {
-                            TextButton(onClick = {
-                                explicitMinutes = null
-                                hasTime = false
-                            }) { Text("Clear timeout") }
-                        }
-                    }
-                    TimeInputMode.MANUAL_AM_PM -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { hasTime = true }) {
-                                Text(if (hasTime) RecurringTaskScheduler.formatEditorTime(hour * 60 + minute) else "No timeout")
-                            }
-                            if (!isRoot && hasTime) {
-                                TextButton(onClick = { hasTime = false }) { Text("Clear") }
-                            }
-                        }
-                        if (hasTime) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TimeField("Hour", displayHour(hour), 1, 12, { value -> hour = to24Hour(value, isPm(hour)) }, Modifier.width(120.dp))
-                                TimeField("Minute", minute, 0, 59, { minute = it }, Modifier.width(120.dp))
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = !isPm(hour), onClick = { hour = to24Hour(displayHour(hour), false) }, label = { Text("AM") })
-                                FilterChip(selected = isPm(hour), onClick = { hour = to24Hour(displayHour(hour), true) }, label = { Text("PM") })
-                            }
-                        }
-                    }
-                }
-                TaskRarity.entries.chunked(3).forEach { rarityRow ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rarityRow.forEach { option ->
-                            FilterChip(
-                                selected = rarity == option,
-                                onClick = { rarity = if (rarity == option && !isRoot) null else option },
-                                label = { Text(RankingSystem.rarityLabel(option)) },
-                            )
-                        }
-                    }
-                }
-                if (!isRoot) {
-                    TextButton(onClick = { onDelete(state.item) }, enabled = state.item != null) { Text("Delete") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("📝", "🧠", "💪", "📚", "🚀", "🔍", "📌", "☀️").forEach { e ->
+                    val selected = icon == e
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) RailColors.field else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { icon = e },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(e, fontSize = 18.sp) }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm(
-                        state.parentId,
-                        state.item,
-                        if (isRoot) state.item.title else title,
-                        kind,
-                        when (timeInputMode) {
-                            TimeInputMode.NATIVE_PICKER -> explicitMinutes
-                            TimeInputMode.MANUAL_AM_PM -> if (hasTime) (hour * 60 + minute) else null
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = kind == NodeKind.TASK, onClick = { if (!isRoot) kind = NodeKind.TASK }, label = { Text("Task") }, enabled = !isRoot, colors = railChipColors())
+                FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot, colors = railChipColors())
+            }
+            when (timeInputMode) {
+                TimeInputMode.NATIVE_PICKER -> {
+                    OutlinedButton(
+                        onClick = {
+                            val initial = explicitMinutes ?: (7 * 60)
+                            openTimePicker?.invoke(initial) {
+                                explicitMinutes = it
+                                hasTime = true
+                            }
                         },
-                        rarity,
-                    )
-                },
-                enabled = (title.isNotBlank() || isRoot) && when (timeInputMode) {
-                    TimeInputMode.NATIVE_PICKER -> explicitMinutes != null || isRoot
-                    TimeInputMode.MANUAL_AM_PM -> hasTime || !isRoot
-                },
-            ) { Text(if (state.item == null) "Add" else "Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(explicitMinutes?.let(RecurringTaskScheduler::formatEditorTime) ?: "No timeout", color = RailColors.text)
+                    }
+                    if (!isRoot && explicitMinutes != null) {
+                        TextButton(onClick = { explicitMinutes = null; hasTime = false }) { Text("Clear timeout", color = RailColors.dim) }
+                    }
+                }
+                TimeInputMode.MANUAL_AM_PM -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { hasTime = true }) {
+                            Text(if (hasTime) RecurringTaskScheduler.formatEditorTime(hour * 60 + minute) else "No timeout", color = RailColors.text, fontFamily = mono)
+                        }
+                        if (!isRoot && hasTime) {
+                            TextButton(onClick = { hasTime = false }) { Text("Clear", color = RailColors.dim) }
+                        }
+                    }
+                    if (hasTime) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RailTimeField("Hour", displayHour(hour), 1, 12, { value -> hour = to24Hour(value, isPm(hour)) }, Modifier.width(120.dp))
+                            RailTimeField("Minute", minute, 0, 59, { minute = it }, Modifier.width(120.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !isPm(hour), onClick = { hour = to24Hour(displayHour(hour), false) }, label = { Text("AM") }, colors = railChipColors())
+                            FilterChip(selected = isPm(hour), onClick = { hour = to24Hour(displayHour(hour), true) }, label = { Text("PM") }, colors = railChipColors())
+                        }
+                    }
+                }
+            }
+            TaskRarity.entries.chunked(3).forEach { rarityRow ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rarityRow.forEach { option ->
+                        FilterChip(
+                            selected = rarity == option,
+                            onClick = { rarity = if (rarity == option && !isRoot) null else option },
+                            label = { Text(RankingSystem.rarityLabel(option)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = railRarityColor(option).copy(alpha = 0.25f),
+                                selectedLabelColor = railRarityColor(option),
+                                labelColor = RailColors.dim,
+                                containerColor = RailColors.field,
+                            ),
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                if (!isRoot) {
+                    TextButton(onClick = { onDelete(state.item) }, enabled = state.item != null) { Text("Delete", color = RailColors.danger) }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("Cancel", color = RailColors.dim) }
+                Button(
+                    onClick = {
+                        onConfirm(
+                            state.parentId,
+                            state.item,
+                            if (isRoot) state.item.title else title,
+                            icon,
+                            kind,
+                            when (timeInputMode) {
+                                TimeInputMode.NATIVE_PICKER -> explicitMinutes
+                                TimeInputMode.MANUAL_AM_PM -> if (hasTime) (hour * 60 + minute) else null
+                            },
+                            rarity,
+                        )
+                    },
+                    enabled = (title.isNotBlank() || isRoot) && icon.isNotBlank() && when (timeInputMode) {
+                        TimeInputMode.NATIVE_PICKER -> explicitMinutes != null || isRoot
+                        TimeInputMode.MANUAL_AM_PM -> hasTime || !isRoot
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RailColors.green, contentColor = RailColors.bg),
+                ) { Text(if (state.item == null) "Add" else "Save") }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
 }
 
 @Composable
-private fun TimeField(label: String, value: Int, min: Int, max: Int, onValueChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValueChange: (Int) -> Unit, modifier: Modifier = Modifier) {
     OutlinedTextField(
         value = value.toString().padStart(2, '0'),
         onValueChange = { raw -> raw.toIntOrNull()?.takeIf { it in min..max }?.let(onValueChange) },
         label = { Text(label) },
         modifier = modifier,
         singleLine = true,
+        colors = railFieldColors(),
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsDialog(rankTargetMmr: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+private fun RailSettingsSheet(rankTargetMmr: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
     var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
-    var hintsOpen by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Settings") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Rank target MMR")
-                OutlinedTextField(value = value, onValueChange = { value = it.filter(Char::isDigit) }, label = { Text("Target") }, singleLine = true)
-                OutlinedButton(onClick = { hintsOpen = true }) { Text("Hints") }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Settings", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("Rank target MMR", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+            OutlinedTextField(value = value, onValueChange = { value = it.filter(Char::isDigit) }, label = { Text("Target") }, singleLine = true, colors = railFieldColors())
+            OutlinedButton(onClick = onOpenHints, modifier = Modifier.fillMaxWidth()) { Text("Hints", color = RailColors.text) }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text("Cancel", color = RailColors.dim) }
+                Button(
+                    onClick = { value.toIntOrNull()?.let(onSave) },
+                    enabled = value.toIntOrNull() != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = RailColors.green, contentColor = RailColors.bg),
+                ) { Text("Save") }
             }
-        },
-        confirmButton = { TextButton(onClick = { value.toIntOrNull()?.let(onSave) }, enabled = value.toIntOrNull() != null) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-    if (hintsOpen) {
-        HintsDialog(onDismiss = { hintsOpen = false })
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RailHintsSheet(onDismiss: () -> Unit, sans: FontFamily) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Hints", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            AppHints.all.forEach { Text("• $it", color = RailColors.dim, fontFamily = sans, fontSize = 14.sp) }
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }
 
 @Composable
-private fun HintsDialog(onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Hints") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppHints.all.forEach { Text("\u2022 $it") }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
-}
+private fun railFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = RailColors.text,
+    unfocusedTextColor = RailColors.text,
+    focusedBorderColor = RailColors.green,
+    unfocusedBorderColor = RailColors.fieldBorder,
+    focusedLabelColor = RailColors.dim,
+    unfocusedLabelColor = RailColors.faint,
+    cursorColor = RailColors.green,
+)
 
-private fun rarityColor(token: String): Color = when (token) {
-    "COMMON" -> Color.Gray
-    "UNCOMMON" -> Color(0xFF4CAF50)
-    "RARE" -> Color(0xFF2196F3)
-    "EPIC" -> Color(0xFF9C27B0)
-    "LEGEND" -> Color(0xFFFF9800)
-    "MYTHIC" -> Color(0xFFF44336)
-    else -> Color.Unspecified
-}
+@Composable
+private fun railChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = RailColors.green.copy(alpha = 0.2f),
+    selectedLabelColor = RailColors.green,
+    labelColor = RailColors.dim,
+    containerColor = RailColors.field,
+)
 
 private fun isPm(hour24: Int): Boolean = hour24 >= 12
 

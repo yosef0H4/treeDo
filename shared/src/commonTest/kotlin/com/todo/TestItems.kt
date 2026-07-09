@@ -17,6 +17,7 @@ internal fun testTask(
     id = id,
     parentId = parentId,
     title = title,
+    icon = "📌",
     kind = NodeKind.TASK,
     explicitScheduledTimeMinutes = time,
     effectiveScheduledTimeMinutes = time,

@@ -23,6 +23,7 @@ object TaskTree {
             id = DAY_ROOT_ID,
             parentId = null,
             title = DAY_ROOT_TITLE,
+            icon = DAY_ROOT_ICON,
             kind = NodeKind.FOLDER,
             explicitScheduledTimeMinutes = 7 * 60,
             effectiveScheduledTimeMinutes = 7 * 60,

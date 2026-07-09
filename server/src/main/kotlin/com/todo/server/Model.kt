@@ -29,6 +29,7 @@ data class TodoItem(
     val id: String,
     val parentId: String?,
     val title: String,
+    val icon: String = "📌",
     val kind: NodeKind,
     val explicitScheduledTimeMinutes: Int?,
     val effectiveScheduledTimeMinutes: Int,

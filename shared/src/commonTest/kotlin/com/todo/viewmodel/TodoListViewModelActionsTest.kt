@@ -1,0 +1,166 @@
+package com.todo.viewmodel
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.todo.db.TodoDatabase
+import com.todo.model.NodeKind
+import com.todo.model.Rank
+import com.todo.model.RankingProfile
+import com.todo.model.TaskRarity
+import com.todo.model.TodoItem
+import com.todo.repository.TodoRepository
+import com.todo.sync.Syncer
+import com.todo.testTask
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+
+private class FakeSyncer : Syncer {
+    override suspend fun sync() {}
+}
+
+/**
+ * Covers the ViewModel action gap found while promoting the Rail UI: addItem/markSuccess/
+ * markFail/toggleExpanded had no direct test coverage before this. Uses real dispatchers +
+ * polling (not runTest's virtual scheduler) because TodoRepository hops onto the real
+ * Dispatchers.Default internally, which a virtual TestDispatcher can't fast-forward through.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TodoListViewModelActionsTest {
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(Dispatchers.Default)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun repo(): TodoRepository {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        TodoDatabase.Schema.create(driver)
+        return TodoRepository(TodoDatabase(driver))
+    }
+
+    private suspend fun awaitUntil(timeoutMs: Long = 2_000, condition: suspend () -> Boolean) {
+        withTimeout(timeoutMs) {
+            while (!condition()) delay(10)
+        }
+    }
+
+    @Test
+    fun addItemPersistsParentIconAndRarity() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+
+        vm.addItem("day-root", NodeKind.TASK, "Write proposal", "📝", 9 * 60, TaskRarity.EPIC)
+        awaitUntil { repo.getAllItems().any { it.title == "Write proposal" } }
+
+        val created = repo.getAllItems().first { it.title == "Write proposal" }
+        assertEquals("📝", created.icon)
+        assertEquals("day-root", created.parentId)
+        assertEquals(TaskRarity.EPIC, created.explicitRarity)
+    }
+
+    @Test
+    fun addItemRejectsBlankIcon() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+
+        vm.addItem("day-root", NodeKind.TASK, "No icon task", "", null, null)
+        delay(200)
+
+        assertTrue(repo.getAllItems().none { it.title == "No icon task" })
+    }
+
+    @Test
+    fun addItemRejectsBlankTitle() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+
+        vm.addItem("day-root", NodeKind.TASK, "   ", "📝", null, null)
+        delay(200)
+
+        assertTrue(repo.getAllItems().none { it.icon == "📝" })
+    }
+
+    // Exact point-delta sign/magnitude math (success vs. skip vs. promotion/demotion wrap) is
+    // covered directly at the RankingSystem level in RankingSystemTest.kt. This test only proves
+    // the ViewModel actions actually route through to a persisted mmr change end-to-end. A mid-
+    // range starting rankMmr avoids promotion/demotion wraparound so a plain "did it change" check
+    // is meaningful without duplicating the formula assertions.
+    @Test
+    fun markSuccessAndMarkFailBothPersistAMmrChange() = runBlocking {
+        val repoA = repo()
+        val vmA = TodoListViewModel(repoA, FakeSyncer())
+        awaitUntil { repoA.getAllItems().isNotEmpty() }
+        // A lone task claims the whole 2000-point pool, so GOLD's 4x multiplier is a big swing —
+        // start near the bottom of the rank band so success can't overflow into a promotion wrap.
+        repoA.setProfile(RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0))
+        repoA.upsert(testTask(id = "success-task", title = "Success", time = 60, rarity = TaskRarity.RARE))
+        val successItem = awaitItem(repoA, "success-task")
+
+        vmA.markSuccess(successItem)
+        awaitUntil { repoA.getProfile().rankMmr != 1_000 }
+        assertTrue(repoA.getProfile().rankMmr > 1_000, "success should increase mmr")
+
+        val repoB = repo()
+        val vmB = TodoListViewModel(repoB, FakeSyncer())
+        awaitUntil { repoB.getAllItems().isNotEmpty() }
+        repoB.setProfile(RankingProfile(rank = Rank.GOLD, rankMmr = 6_000, updatedAt = 0))
+        repoB.upsert(testTask(id = "skip-task", title = "Skip", time = 60, rarity = TaskRarity.RARE))
+        val skipItem = awaitItem(repoB, "skip-task")
+
+        vmB.markFail(skipItem)
+        awaitUntil { repoB.getProfile().rankMmr != 6_000 }
+        assertTrue(repoB.getProfile().rankMmr < 6_000, "skip should decrease mmr")
+    }
+
+    @Test
+    fun markSuccessReschedulesTaskForward() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask(id = "recur", title = "Recur", time = 60, dueAt = 1_000))
+        val before = awaitItem(repo, "recur").nextDueAt
+
+        vm.markSuccess(repo.getById("recur")!!)
+        awaitUntil { (repo.getById("recur")?.nextDueAt ?: 0L) > (before ?: 0L) }
+
+        val after = repo.getById("recur")!!.nextDueAt
+        assertNotNull(after)
+        assertTrue(after > (before ?: 0L), "completing a task should roll its next occurrence forward")
+    }
+
+    @Test
+    fun toggleExpandedFlipsState() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask(id = "folder", title = "Folder", time = 60))
+        val before = awaitItem(repo, "folder").isExpanded
+
+        vm.toggleExpanded("folder")
+        awaitUntil { repo.getById("folder")?.isExpanded != before }
+
+        assertEquals(!before, repo.getById("folder")!!.isExpanded)
+    }
+
+    private suspend fun awaitItem(repo: TodoRepository, id: String): TodoItem {
+        awaitUntil { repo.getById(id) != null }
+        return repo.getById(id)!!
+    }
+}

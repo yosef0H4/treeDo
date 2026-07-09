@@ -7,6 +7,7 @@ import com.todo.db.TodoItem as DbTodoItem
 import com.todo.model.AppSettings
 import com.todo.model.DAY_ROOT_ID
 import com.todo.model.DAY_ROOT_TITLE
+import com.todo.model.DEFAULT_ICON
 import com.todo.model.DEFAULT_RANK_TARGET_MMR
 import com.todo.model.NodeKind
 import com.todo.model.Rank
@@ -122,6 +123,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
             id = item.id,
             parentId = item.parentId,
             title = item.title,
+            icon = item.icon,
             kind = item.kind.name,
             explicitScheduledTimeMinutes = item.explicitScheduledTimeMinutes?.toLong(),
             effectiveScheduledTimeMinutes = item.effectiveScheduledTimeMinutes.toLong(),
@@ -140,6 +142,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         id = id,
         parentId = parentId,
         title = title,
+        icon = icon.ifBlank { DEFAULT_ICON },
         kind = runCatching { NodeKind.valueOf(kind) }.getOrDefault(NodeKind.TASK),
         explicitScheduledTimeMinutes = explicitScheduledTimeMinutes?.toInt(),
         effectiveScheduledTimeMinutes = effectiveScheduledTimeMinutes.toInt(),
