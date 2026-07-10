@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 enum class ScreenMode { MAIN, EDITOR }
@@ -61,6 +63,8 @@ class TodoListViewModel(
     private val mode = MutableStateFlow(ScreenMode.MAIN)
     private val profile = MutableStateFlow(RankingProfile())
     private val settings = MutableStateFlow(AppSettings())
+    private val mutationMutex = Mutex()
+    private val advancingItemIds = mutableSetOf<String>()
 
     val uiState: StateFlow<UiState> = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
         val now = Clock.System.now().toEpochMilliseconds()
@@ -167,17 +171,24 @@ class TodoListViewModel(
 
     private fun advanceItem(item: TodoItem, outcomeType: RankingSystem.OutcomeType) {
         val now = Clock.System.now().toEpochMilliseconds()
+        if (!synchronized(advancingItemIds) { advancingItemIds.add(item.id) }) return
         viewModelScope.launch {
-            val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
-            val current = currentItems.firstOrNull { it.id == item.id } ?: return@launch
-            val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
-            val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.value.rankTargetMmr).copy(updatedAt = now)
-            repo.setProfile(updatedProfile)
-            profile.value = updatedProfile
-            val nextDue = current.nextDueAt?.let {
-                RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
-            } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now)
-            repo.upsert(current.copy(nextDueAt = nextDue, updatedAt = now))
+            try {
+                mutationMutex.withLock {
+                    val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+                    val current = currentItems.firstOrNull { it.id == item.id } ?: return@withLock
+                    val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
+                    val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.value.rankTargetMmr).copy(updatedAt = now)
+                    repo.setProfile(updatedProfile)
+                    profile.value = updatedProfile
+                    val nextDue = current.nextDueAt?.let {
+                        RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
+                    } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now)
+                    repo.upsert(current.copy(nextDueAt = nextDue, updatedAt = now))
+                }
+            } finally {
+                synchronized(advancingItemIds) { advancingItemIds.remove(item.id) }
+            }
         }
     }
 

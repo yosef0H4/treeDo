@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.jakewharton.mosaic.layout.height
 import com.jakewharton.mosaic.modifier.Modifier
@@ -25,6 +26,8 @@ import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val HeaderColor = Color(0x61, 0xAF, 0xEF)
 private val HelpColor = Color(0x5C, 0x63, 0x70)
@@ -58,11 +61,15 @@ internal sealed interface InputMode {
 internal enum class EditorField { Title, Kind, Timeout, Rarity, Save, Delete }
 internal enum class SettingsField { RankTarget, Hints, Save }
 
+private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
+
 @Composable
 fun TodoTuiApp(viewModel: TodoListViewModel) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf<InputMode>(InputMode.Browsing) }
+    var pendingMainAction by remember { mutableStateOf<PendingMainAction?>(null) }
+    val actionScope = rememberCoroutineScope()
     val mainItems = uiState.mainItems
     val editorItems = uiState.editorItems
     val currentSize = if (uiState.mode == ScreenMode.MAIN) mainItems.size else editorItems.size
@@ -76,8 +83,30 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             selectedEditorItem = editorItems.getOrNull(selectedIndex)?.item,
             onModeChange = { mode = it },
             onMove = { delta -> selectedIndex = (selectedIndex + delta).coerceIn(0, (currentSize - 1).coerceAtLeast(0)) },
-            onSuccess = { mainItems.getOrNull(selectedIndex)?.item?.let(viewModel::markSuccess) },
-            onFail = { mainItems.getOrNull(selectedIndex)?.item?.let(viewModel::markFail) },
+            onSuccess = {
+                mainItems.getOrNull(selectedIndex)?.item?.let { item ->
+                    if (pendingMainAction == null) {
+                        pendingMainAction = PendingMainAction(item.id, succeeded = true)
+                        actionScope.launch {
+                            delay(1_000)
+                            viewModel.markSuccess(item)
+                            pendingMainAction = null
+                        }
+                    }
+                }
+            },
+            onFail = {
+                mainItems.getOrNull(selectedIndex)?.item?.let { item ->
+                    if (pendingMainAction == null) {
+                        pendingMainAction = PendingMainAction(item.id, succeeded = false)
+                        actionScope.launch {
+                            delay(1_000)
+                            viewModel.markFail(item)
+                            pendingMainAction = null
+                        }
+                    }
+                }
+            },
             onDelete = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.deleteItem(it.id) } },
             onToggleExpand = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.toggleExpanded(it.id) } },
             onSync = viewModel::sync,
@@ -152,8 +181,9 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     Text(if (uiState.mode == ScreenMode.EDITOR) "No items. Press 'a' to add one." else "No tasks.", color = HelpColor)
                 } else if (uiState.mode == ScreenMode.MAIN) {
                     mainItems.forEachIndexed { index, row ->
+                        val action = pendingMainAction?.takeIf { it.itemId == row.item.id }
                         Text(
-                            "${if (index == selectedIndex) "> " else "  "}${row.item.title}  ${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}",
+                            "${if (index == selectedIndex) "> " else "  "}${row.item.title}  ${action?.let { if (it.succeeded) "completed" else "skipped" } ?: "${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}"}",
                             textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
                             color = rarityColor(row.rarityToken),
                         )

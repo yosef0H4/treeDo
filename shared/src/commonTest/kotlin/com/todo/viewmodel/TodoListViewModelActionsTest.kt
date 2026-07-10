@@ -5,6 +5,7 @@ import com.todo.db.TodoDatabase
 import com.todo.model.NodeKind
 import com.todo.model.Rank
 import com.todo.model.RankingProfile
+import com.todo.model.RankingSystem
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
 import com.todo.repository.TodoRepository
@@ -143,6 +144,26 @@ class TodoListViewModelActionsTest {
         val after = repo.getById("recur")!!.nextDueAt
         assertNotNull(after)
         assertTrue(after > (before ?: 0L), "completing a task should roll its next occurrence forward")
+    }
+
+    @Test
+    fun repeatedCompletionWhileTheFirstIsPersistingOnlyAppliesOnce() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        val originalProfile = RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0)
+        repo.setProfile(originalProfile)
+        repo.upsert(testTask(id = "once", title = "Once", time = 60, dueAt = 1_000, rarity = TaskRarity.RARE))
+        val item = awaitItem(repo, "once")
+        val points = RankingSystem.basePointsByTask(repo.getAllItems()).getValue(item.id)
+        val expected = RankingSystem.applyOutcome(originalProfile, points, RankingSystem.OutcomeType.SUCCESS, 10_000)
+
+        vm.markSuccess(item)
+        vm.markSuccess(item)
+
+        awaitUntil { repo.getById(item.id)?.nextDueAt != item.nextDueAt }
+        assertEquals(expected.rank, repo.getProfile().rank)
+        assertEquals(expected.rankMmr, repo.getProfile().rankMmr)
     }
 
     @Test

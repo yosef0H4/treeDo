@@ -49,10 +49,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +90,8 @@ import com.todo.viewmodel.EditorTaskUi
 import com.todo.viewmodel.MainTaskUi
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.UiState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class TimeInputMode {
     MANUAL_AM_PM,
@@ -330,22 +334,45 @@ private fun RailMainList(
     mono: FontFamily,
 ) {
     // Reverse so the next-due task renders at the bottom — closest to the thumb.
-    val stack = mainItems.asReversed()
+    // Repository updates are asynchronous, so temporarily remove a completed row
+    // after its confirmation. It is restored when the repository emits the same
+    // task with its new due time.
+    var dismissedDueAts by remember { mutableStateOf<Map<String, Long?>>(emptyMap()) }
+    LaunchedEffect(mainItems) {
+        dismissedDueAts = dismissedDueAts.filter { (id, dismissedDueAt) ->
+            mainItems.any { it.item.id == id && it.item.nextDueAt == dismissedDueAt }
+        }
+    }
+    val stack = mainItems.asReversed().filterNot { it.item.id in dismissedDueAts }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
-        items(stack, key = { it.item.id }) { row ->
+        // A reschedule changes the task's display version even though its stable ID
+        // remains the same. Including that version recreates SwipeToDismissBox in its
+        // settled state when the task comes back with its new due time.
+        items(stack, key = { "${it.item.id}:${it.item.nextDueAt}:${it.item.updatedAt}" }) { row ->
             val isNext = row.item.id == mainItems.firstOrNull()?.item?.id
+            var pendingOutcome by remember(row.item.id) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
+            val actionScope = rememberCoroutineScope()
             val dismissState = rememberSwipeToDismissBoxState(
                 confirmValueChange = { value ->
-                    when (value) {
-                        SwipeToDismissBoxValue.StartToEnd -> {
-                            onMarkSuccess(row.item)
+                    when {
+                        value == SwipeToDismissBoxValue.Settled -> false
+                        pendingOutcome != null -> false
+                        else -> {
+                            // A dismissed row remains visible briefly as explicit feedback. The
+                            // local gate prevents another gesture from awarding/skipping it again
+                            // while persistence and the next list emission are still in flight.
+                            pendingOutcome = value
+                            actionScope.launch {
+                                delay(1_000)
+                                dismissedDueAts = dismissedDueAts + (row.item.id to row.item.nextDueAt)
+                                when (value) {
+                                    SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
+                                    SwipeToDismissBoxValue.EndToStart -> onMarkFail(row.item)
+                                    SwipeToDismissBoxValue.Settled -> Unit
+                                }
+                            }
                             true
                         }
-                        SwipeToDismissBoxValue.EndToStart -> {
-                            onMarkFail(row.item)
-                            true
-                        }
-                        SwipeToDismissBoxValue.Settled -> false
                     }
                 },
             )
