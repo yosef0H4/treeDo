@@ -63,6 +63,16 @@ internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
 
+private fun rankGlyph(rank: com.todo.model.Rank): String = when (rank) {
+    com.todo.model.Rank.BRONZE -> "○"
+    com.todo.model.Rank.SILVER -> "◇"
+    com.todo.model.Rank.GOLD -> "◆"
+    com.todo.model.Rank.PLATINUM -> "⬙"
+    com.todo.model.Rank.DIAMOND -> "◈"
+    com.todo.model.Rank.MASTER -> "♛"
+    com.todo.model.Rank.GRAND_MASTER -> "✦"
+}
+
 @Composable
 fun TodoTuiApp(viewModel: TodoListViewModel) {
     val uiState by viewModel.uiState.collectAsState()
@@ -156,7 +166,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
     ) {
         Text("Todo TUI", textStyle = TextStyle.Bold, color = HeaderColor)
         Spacer(Modifier.height(1))
-        Text("${uiState.rankProgress.rank.name.replace('_', ' ')}  ${uiState.rankProgress.mmrRemaining} mmr left", color = HeaderColor)
+        Text("${rankGlyph(uiState.rankProgress.rank)} ${uiState.rankProgress.rank.name.replace('_', ' ')}  ${uiState.rankProgress.mmrRemaining} mmr left", color = HeaderColor)
         Text(progressBar(uiState.rankProgress.progress), color = HeaderColor)
         Spacer(Modifier.height(1))
 

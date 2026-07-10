@@ -48,6 +48,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +71,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.composables.icons.tabler.Tabler
+import com.composables.icons.tabler.outline.Crown
+import com.composables.icons.tabler.outline.Diamond
+import com.composables.icons.tabler.outline.Diamonds
+import com.composables.icons.tabler.outline.Medal
+import com.composables.icons.tabler.outline.ShieldStar
+import com.composables.icons.tabler.outline.Sparkles
+import com.composables.icons.tabler.outline.Trophy
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
 import com.todo.model.DEFAULT_ICON
@@ -250,15 +260,27 @@ private fun RailTopBar(
     }
 }
 
-private val RANK_EMOJI: Map<Rank, String> = mapOf(
-    Rank.BRONZE to "🥉",
-    Rank.SILVER to "🥈",
-    Rank.GOLD to "🥇",
-    Rank.PLATINUM to "💎",
-    Rank.DIAMOND to "💠",
-    Rank.MASTER to "👑",
-    Rank.GRAND_MASTER to "🏆",
+internal val RANK_ICONS: Map<Rank, ImageVector> = mapOf(
+    Rank.BRONZE to Tabler.Outline.Medal,
+    Rank.SILVER to Tabler.Outline.ShieldStar,
+    Rank.GOLD to Tabler.Outline.Trophy,
+    Rank.PLATINUM to Tabler.Outline.Diamond,
+    Rank.DIAMOND to Tabler.Outline.Diamonds,
+    Rank.MASTER to Tabler.Outline.Crown,
+    Rank.GRAND_MASTER to Tabler.Outline.Sparkles,
 )
+
+internal fun rankIcon(rank: Rank): ImageVector = RANK_ICONS[rank] ?: Tabler.Outline.Medal
+
+private fun rankAccent(rank: Rank): Color = when (rank) {
+    Rank.BRONZE -> Color(0xFFC47A44)
+    Rank.SILVER -> Color(0xFFB7C2D0)
+    Rank.GOLD -> Color(0xFFE0A458)
+    Rank.PLATINUM -> Color(0xFF66B8E8)
+    Rank.DIAMOND -> Color(0xFF9DD7F2)
+    Rank.MASTER -> Color(0xFFC49BE8)
+    Rank.GRAND_MASTER -> Color(0xFFF0D48A)
+}
 
 private fun groupThousands(value: Int): String {
     val digits = value.toString()
@@ -309,7 +331,12 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(RANK_EMOJI[rankProgress.rank] ?: "🥉", fontSize = 30.sp)
+                Icon(
+                    imageVector = rankIcon(rankProgress.rank),
+                    contentDescription = rankLabel,
+                    tint = rankAccent(rankProgress.rank),
+                    modifier = Modifier.size(36.dp),
+                )
                 Text(rankLabel, color = RailColors.text, fontFamily = serif, fontSize = 16.sp)
                 Text("${(rankProgress.progress * 100).toInt()}%", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
             }

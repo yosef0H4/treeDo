@@ -21,6 +21,7 @@ logback = "1.5.36"
 play-services-wearable = "20.0.1"
 coroutines-play-services = "1.11.0"
 mosaic = "0.18.0"
+compose-icons = "2.2.1"
 
 [libraries]
 # Kotlin
@@ -93,6 +94,7 @@ turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 
 # Mosaic (terminal UI)
 mosaic-runtime = { module = "com.jakewharton.mosaic:mosaic-runtime", version.ref = "mosaic" }
+icons-tabler-outline-cmp = { module = "com.composables:icons-tabler-outline-cmp", version.ref = "compose-icons" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
