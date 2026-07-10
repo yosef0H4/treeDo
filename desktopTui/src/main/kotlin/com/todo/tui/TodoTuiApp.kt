@@ -208,9 +208,12 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                             row.isLeafTask -> "•"
                             else -> "•"
                         }
+                        val descendantTitle = if (row.item.isDayRoot) uiState.currentTaskTitle else row.currentDescendantTitle
+                        val descendantRarity = if (row.item.isDayRoot) uiState.currentTaskRarityLabel else row.currentDescendantRarityLabel
+                        val annotation = if (!row.item.isExpanded && descendantTitle != null) " · $descendantTitle · $descendantRarity" else ""
                         Row {
                             Text(
-                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
+                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}$annotation  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
                                 textStyle = TextStyle.Unspecified,
                                 color = rarityColor(row.rarityToken),
                             )

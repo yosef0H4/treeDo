@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -483,8 +484,14 @@ internal enum class ConnectorSegmentShape {
 }
 
 internal data class ConnectorSegment(
+    // The structural trunk piece for this row+lane, always drawn dim.
     val shape: ConnectorSegmentShape,
     val parentRarityToken: String,
+    // The portion of this row+lane that lies on an active path, drawn bright on top of the
+    // structural piece. Null when this row+lane is not on any active path. It starts at the
+    // current leaf's own center (CenterToBottom) so the highlight never overshoots upward past
+    // the branch point into inactive siblings that share the same structural trunk.
+    val activeShape: ConnectorSegmentShape? = null,
 )
 
 /**
@@ -498,30 +505,69 @@ internal fun parentIndexForConnector(rows: List<EditorTaskUi>, childIndex: Int):
     return (childIndex + 1 until rows.size).firstOrNull { rows[it].depth == child.depth - 1 }
 }
 
-internal fun buildConnectorMap(rows: List<EditorTaskUi>): Map<Int, Map<Int, ConnectorSegment>> {
+/**
+ * The set of child ids whose edge to its parent lies on a currently-resolved representative
+ * path. Computed per path (each task-folder's own path, plus the day root's global path) so
+ * that a child→parent edge is active only when that exact edge is on some path — never as a
+ * side effect of two unrelated paths sharing a node set. A parent has at most one active child,
+ * since a representative path passes through exactly one child of each node it touches.
+ */
+internal fun activeEdgeChildIds(rows: List<EditorTaskUi>, dayRootPathIds: Set<String>): Set<String> {
+    val parentById = rows.associate { it.item.id to it.item.parentId }
+    val paths = rows.filter { it.item.kind == NodeKind.TASK && it.canExpand }.map { it.activePathIds } +
+        listOf(dayRootPathIds)
+    val result = mutableSetOf<String>()
+    paths.forEach { path ->
+        path.forEach { id ->
+            val parent = parentById[id]
+            if (parent != null && parent in path) result += id
+        }
+    }
+    return result
+}
+
+internal fun buildConnectorMap(
+    rows: List<EditorTaskUi>,
+    activeEdgeChildIds: Set<String>,
+): Map<Int, Map<Int, ConnectorSegment>> {
     data class Key(val laneDepth: Int, val parentIndex: Int)
 
-    val startByKey = mutableMapOf<Key, Int>()
+    val childrenByKey = mutableMapOf<Key, MutableList<Int>>()
     rows.forEachIndexed { index, row ->
         if (row.depth > 0) {
             val parentIndex = parentIndexForConnector(rows, index) ?: return@forEachIndexed
-            val key = Key(row.depth - 1, parentIndex)
-            val existing = startByKey[key]
-            if (existing == null || index < existing) startByKey[key] = index
+            childrenByKey.getOrPut(Key(row.depth - 1, parentIndex)) { mutableListOf() }.add(index)
         }
     }
 
     val byRow = mutableMapOf<Int, MutableMap<Int, ConnectorSegment>>()
-    startByKey.forEach { (key, start) ->
+    childrenByKey.forEach { (key, children) ->
+        val start = children.min()
+        // At most one child of this parent is on an active path; the highlight is a single
+        // unbroken span from that child's own center down to the parent — including the
+        // pass-through rows of inactive siblings that fall between them. Crucially it begins at
+        // the active child (CenterToBottom), NOT at the lane's topmost child, so it never bleeds
+        // upward past the branch point.
+        val activeChildIndex = children.firstOrNull { rows[it].item.id in activeEdgeChildIds }
         for (rowIndex in start..key.parentIndex) {
-            val segment = when (rowIndex) {
+            val shape = when (rowIndex) {
                 start -> ConnectorSegmentShape.CenterToBottom
                 key.parentIndex -> ConnectorSegmentShape.TopToCenter
                 else -> ConnectorSegmentShape.Full
             }
+            val activeShape = if (activeChildIndex != null && rowIndex in activeChildIndex..key.parentIndex) {
+                when (rowIndex) {
+                    activeChildIndex -> ConnectorSegmentShape.CenterToBottom
+                    key.parentIndex -> ConnectorSegmentShape.TopToCenter
+                    else -> ConnectorSegmentShape.Full
+                }
+            } else {
+                null
+            }
             byRow.getOrPut(rowIndex) { mutableMapOf() }[key.laneDepth] = ConnectorSegment(
-                shape = segment,
+                shape = shape,
                 parentRarityToken = rows[key.parentIndex].rarityToken,
+                activeShape = activeShape,
             )
         }
     }
@@ -542,7 +588,12 @@ private fun RailEditorTree(
     val baseLaneOffset = 25.dp
     val maxDepth = uiState.editorItems.maxOfOrNull { it.depth } ?: 0
     val laneAreaWidth = 50.dp + (maxDepth * laneStep.value).dp
-    val connectorMap = remember(uiState.editorItems) { buildConnectorMap(uiState.editorItems) }
+    val activeEdges = remember(uiState.editorItems, uiState.currentTaskPathIds) {
+        activeEdgeChildIds(uiState.editorItems, uiState.currentTaskPathIds)
+    }
+    val connectorMap = remember(uiState.editorItems, activeEdges) {
+        buildConnectorMap(uiState.editorItems, activeEdges)
+    }
 
     Column(Modifier.fillMaxSize().padding(bottom = 24.dp), verticalArrangement = Arrangement.Bottom) {
         uiState.editorItems.forEachIndexed { index, row ->
@@ -556,25 +607,42 @@ private fun RailEditorTree(
                 Modifier
             }
             val rowSegments = connectorMap[index].orEmpty()
+            val elbowActive = row.item.id in activeEdges
             val connectorModifier = Modifier.drawBehind {
-                val stroke = 2.dp.toPx()
+                // Inactive structural lines sit quietly in the background; the active path to the
+                // current task is drawn brighter and thicker so it clearly stands out.
+                val idleStroke = 1.5.dp.toPx()
+                val activeStroke = 3.5.dp.toPx()
+                fun lineColor(token: String, active: Boolean): Color {
+                    val base = railRarityColor(token)
+                    return if (active) lerp(base, Color.White, 0.28f) else base.copy(alpha = 0.22f)
+                }
                 // Rows are separated by vertical padding; extend trunk segments past the
                 // row bounds so adjacent rows' segments meet and read as one line.
                 val bleed = 40.dp.toPx()
                 val centerY = size.height / 2f
                 fun laneX(depth: Int): Float = (baseLaneOffset + (depth * laneStep.value).dp).toPx()
+                fun drawSegment(shape: ConnectorSegmentShape, x: Float, color: Color, width: Float) {
+                    when (shape) {
+                        ConnectorSegmentShape.Full -> drawLine(color, Offset(x, -bleed), Offset(x, size.height + bleed), width)
+                        ConnectorSegmentShape.CenterToBottom -> drawLine(color, Offset(x, centerY), Offset(x, size.height + bleed), width)
+                        ConnectorSegmentShape.TopToCenter -> drawLine(color, Offset(x, -bleed), Offset(x, centerY), width)
+                    }
+                }
                 rowSegments.forEach { (laneDepth, segment) ->
                     val x = laneX(laneDepth)
-                    val color = railRarityColor(segment.parentRarityToken)
-                    when (segment.shape) {
-                        ConnectorSegmentShape.Full -> drawLine(color, Offset(x, -bleed), Offset(x, size.height + bleed), stroke)
-                        ConnectorSegmentShape.CenterToBottom -> drawLine(color, Offset(x, centerY), Offset(x, size.height + bleed), stroke)
-                        ConnectorSegmentShape.TopToCenter -> drawLine(color, Offset(x, -bleed), Offset(x, centerY), stroke)
+                    // Dim structural trunk first, then the bright active portion layered on top —
+                    // the active portion starts at the current leaf's center, so it never
+                    // overshoots upward past the branch point into inactive siblings.
+                    drawSegment(segment.shape, x, lineColor(segment.parentRarityToken, active = false), idleStroke)
+                    segment.activeShape?.let {
+                        drawSegment(it, x, lineColor(segment.parentRarityToken, active = true), activeStroke)
                     }
                 }
                 parentIndexForConnector(uiState.editorItems, index)?.let { parentIndex ->
-                    val parentColor = railRarityColor(uiState.editorItems[parentIndex].rarityToken)
-                    drawLine(parentColor, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), stroke)
+                    val color = lineColor(uiState.editorItems[parentIndex].rarityToken, elbowActive)
+                    val width = if (elbowActive) activeStroke else idleStroke
+                    drawLine(color, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), width)
                 }
             }
             Row(
@@ -622,6 +690,20 @@ private fun RailEditorTree(
                         Text(RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes), color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
                         if (!row.isLeafTask) {
                             Text(if (row.item.kind == NodeKind.FOLDER) "Folder" else "Task", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
+                        }
+                        // The day root is the task-folder for everything: it always shows the
+                        // single most-urgent task across the whole tree, same as any other
+                        // collapsed task-folder, sourced from the global resolution instead of
+                        // a per-branch one since the root itself is a plain FOLDER node.
+                        val descendantTitle = if (row.item.isDayRoot) uiState.currentTaskTitle else row.currentDescendantTitle
+                        val descendantRarity = if (row.item.isDayRoot) uiState.currentTaskRarityLabel else row.currentDescendantRarityLabel
+                        if (!row.item.isExpanded && descendantTitle != null) {
+                            Text(
+                                "· $descendantTitle · $descendantRarity",
+                                color = rc,
+                                fontFamily = mono,
+                                fontSize = 11.sp,
+                            )
                         }
                         if (row.showEmptyTaskFolderWarning) {
                             Text("⚠ add tasks or remove folder", color = RailColors.warning, fontFamily = mono, fontSize = 10.sp)
