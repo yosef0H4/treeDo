@@ -1,5 +1,8 @@
 package com.todo.ui.theme
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.todo.model.TaskRarity
 
@@ -31,3 +34,26 @@ fun railRarityColor(rarity: TaskRarity): Color = when (rarity) {
 /** Same mapping, keyed by rarity name string — matches UiState's `rarityToken` field. */
 fun railRarityColor(rarityToken: String): Color =
     railRarityColor(runCatching { TaskRarity.valueOf(rarityToken) }.getOrDefault(TaskRarity.COMMON))
+
+/**
+ * A soft, edgeless darkening drawn *behind* one element so it stays legible over the animated
+ * background — without looking like a card. Strongest across the middle of the element,
+ * feathering to fully transparent at the top and bottom edges: no visible rectangle, just
+ * quietly boosted contrast wherever content sits. Semi-transparent by design (default 0.30) so
+ * the background keeps showing through.
+ *
+ * Reusable and position-independent — apply to any element (top bar, rank module, a task row,
+ * an editor node) on either screen. Place it BEFORE padding in the modifier chain so the backing
+ * extends into the element's own padding: Modifier.fillMaxWidth().elementScrim().padding(...)
+ */
+fun Modifier.elementScrim(maxAlpha: Float = 0.30f, color: Color = RailColors.bg): Modifier =
+    drawBehind {
+        drawRect(
+            Brush.verticalGradient(
+                0f to color.copy(alpha = 0f),
+                0.22f to color.copy(alpha = maxAlpha),
+                0.78f to color.copy(alpha = maxAlpha),
+                1f to color.copy(alpha = 0f),
+            ),
+        )
+    }

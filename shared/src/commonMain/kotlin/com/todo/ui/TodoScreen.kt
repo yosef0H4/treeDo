@@ -78,6 +78,8 @@ import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
 import com.todo.ui.theme.RailColors
+import com.todo.ui.theme.RailOceanBackground
+import com.todo.ui.theme.elementScrim
 import com.todo.ui.theme.railMonoFamily
 import com.todo.ui.theme.railRarityColor
 import com.todo.ui.theme.railSansFamily
@@ -151,6 +153,7 @@ fun TodoScreen(
 
     MaterialTheme(colorScheme = RailDarkScheme) {
         Box(Modifier.fillMaxSize().background(RailColors.bg)) {
+            RailOceanBackground(Modifier.fillMaxSize())
             Column(Modifier.fillMaxSize()) {
                 RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings })
                 if (uiState.mode == ScreenMode.MAIN) {
@@ -227,7 +230,7 @@ private fun RailTopBar(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp),
+        modifier = Modifier.fillMaxWidth().elementScrim().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp),
     ) {
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
@@ -273,7 +276,7 @@ private fun groupThousands(value: Int): String {
 private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily) {
     val rankLabel = rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
     Column(
-        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 18.dp),
+        Modifier.fillMaxWidth().elementScrim().padding(top = 6.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
@@ -378,7 +381,7 @@ private fun RailMainList(
                     }
                 },
             ) {
-                Box(Modifier.background(RailColors.bg)) {
+                Box(Modifier.elementScrim()) {
                     RailMainRow(row, isNext, serif, sans, mono)
                 }
             }
@@ -494,7 +497,7 @@ private fun RailEditorTree(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().elementScrim().padding(top = 12.dp, bottom = 12.dp),
             ) {
                 Spacer(Modifier.width(24.dp))
                 Column(
