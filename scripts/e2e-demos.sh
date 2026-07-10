@@ -84,8 +84,10 @@ for v in 1 2 3 4 5; do
   capture "${ARTIFACT_DIR}/demo${v}-editor.png" "$v" editor
 done
 
-# Rank-module demos (6-10) only render the main screen — no editor variant.
-for v in 6 7 8 9 10; do
+# Rank-module demos (6-10) and background demos (11-21) only render the main
+# screen — no editor variant. Variant 21 is animated; this captures a single
+# static frame of it, not motion.
+for v in 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do
   capture "${ARTIFACT_DIR}/demo${v}-main.png" "$v" main
 done
 

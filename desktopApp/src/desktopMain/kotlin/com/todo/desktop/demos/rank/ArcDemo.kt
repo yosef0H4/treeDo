@@ -24,51 +24,55 @@ import com.todo.desktop.demos.defaultColor
 /** Design 6 — ARC. A circular progress ring around the rank emoji; MMR-to-next as an arc sweep. */
 @Composable
 fun ArcDemo() {
-    RankDemoScaffold { serif, sans, mono ->
-        val rank = DemoData.rank
-        Box(
-            Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(148.dp)) {
-                    val stroke = 10.dp.toPx()
-                    val diameter = size.minDimension - stroke
-                    val topLeft = androidx.compose.ui.geometry.Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-                    val arcSize = Size(diameter, diameter)
-                    drawArc(
-                        color = RankRail.rail,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = stroke, cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        color = Rarity.RARE.defaultColor(),
-                        startAngle = -90f,
-                        sweepAngle = 360f * rank.progress,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = stroke, cap = StrokeCap.Round),
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("🥉", fontSize = 30.sp)
-                    Text(rank.name, color = RankRail.text, fontFamily = serif, fontSize = 16.sp)
-                    Text("${(rank.progress * 100).toInt()}%", color = RankRail.faint, fontFamily = mono, fontSize = 11.sp)
-                }
+    RankDemoScaffold { serif, _, mono -> ArcModuleContent(serif, mono) }
+}
+
+/** The ARC module content alone, reused by the background demos so they show the chosen module in context. */
+@Composable
+fun ArcModuleContent(serif: FontFamily, mono: FontFamily) {
+    val rank = DemoData.rank
+    Box(
+        Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(148.dp)) {
+                val stroke = 10.dp.toPx()
+                val diameter = size.minDimension - stroke
+                val topLeft = androidx.compose.ui.geometry.Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                val arcSize = Size(diameter, diameter)
+                drawArc(
+                    color = RankRail.rail,
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = Rarity.RARE.defaultColor(),
+                    startAngle = -90f,
+                    sweepAngle = 360f * rank.progress,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("🥉", fontSize = 30.sp)
+                Text(rank.name, color = RankRail.text, fontFamily = serif, fontSize = 16.sp)
+                Text("${(rank.progress * 100).toInt()}%", color = RankRail.faint, fontFamily = mono, fontSize = 11.sp)
             }
         }
-        Text(
-            "${rank.mmrRemaining} MMR to next rank",
-            color = RankRail.dim,
-            fontFamily = mono,
-            fontSize = 12.sp,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
     }
+    Text(
+        "${rank.mmrRemaining} MMR to next rank",
+        color = RankRail.dim,
+        fontFamily = mono,
+        fontSize = 12.sp,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
 }
