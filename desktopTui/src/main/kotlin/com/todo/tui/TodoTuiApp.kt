@@ -194,7 +194,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         val action = pendingMainAction?.takeIf { it.itemId == row.item.id }
                         Text(
                             "${if (index == selectedIndex) "> " else "  "}${row.item.title}  ${action?.let { if (it.succeeded) "completed" else "skipped" } ?: "${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}"}",
-                            textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
+                            textStyle = TextStyle.Unspecified,
                             color = rarityColor(row.rarityToken),
                         )
                     }
@@ -209,7 +209,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         }
                         Text(
                             "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
-                            textStyle = if (index == selectedIndex) TextStyle.Invert else TextStyle.Unspecified,
+                            textStyle = TextStyle.Unspecified,
                             color = rarityColor(row.rarityToken),
                         )
                     }

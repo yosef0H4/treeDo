@@ -3,6 +3,7 @@ package com.todo.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -377,7 +377,6 @@ private fun RailMainList(
         // remains the same. Including that version recreates SwipeToDismissBox in its
         // settled state when the task comes back with its new due time.
         items(stack, key = { "${it.item.id}:${it.item.nextDueAt}:${it.item.updatedAt}" }) { row ->
-            val isNext = row.item.id == mainItems.firstOrNull()?.item?.id
             var pendingOutcome by remember(row.item.id) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
             val actionScope = rememberCoroutineScope()
             val dismissState = rememberSwipeToDismissBoxState(
@@ -437,7 +436,7 @@ private fun RailMainList(
                 },
             ) {
                 Box(Modifier.elementScrim()) {
-                    RailMainRow(row, isNext, serif, sans, mono)
+                    RailMainRow(row, serif, sans, mono)
                 }
             }
         }
@@ -445,7 +444,7 @@ private fun RailMainList(
 }
 
 @Composable
-private fun RailMainRow(row: MainTaskUi, isNext: Boolean, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
+private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
     val rc = railRarityColor(row.rarityToken)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -458,15 +457,7 @@ private fun RailMainRow(row: MainTaskUi, isNext: Boolean, serif: FontFamily, san
                 if (row.basePoints > 0) {
                     Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
-                if (isNext) {
-                    Text(
-                        row.countdown,
-                        color = RailColors.bg, fontFamily = mono, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(RailColors.text).padding(horizontal = 10.dp, vertical = 3.dp),
-                    )
-                } else {
-                    Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
-                }
+                Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.width(16.dp))
@@ -474,9 +465,9 @@ private fun RailMainRow(row: MainTaskUi, isNext: Boolean, serif: FontFamily, san
             Box(
                 Modifier
                     .size(50.dp)
+                    .border(2.dp, rc, CircleShape)
                     .clip(CircleShape)
-                    .background(if (isNext) rc else RailColors.node)
-                    .then(Modifier),
+                    .background(RailColors.node),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(row.item.icon, fontSize = 21.sp)
@@ -485,24 +476,35 @@ private fun RailMainRow(row: MainTaskUi, isNext: Boolean, serif: FontFamily, san
     }
 }
 
-private enum class ConnectorSegment {
+internal enum class ConnectorSegmentShape {
     TopToCenter,
     CenterToBottom,
     Full,
 }
+
+internal data class ConnectorSegment(
+    val shape: ConnectorSegmentShape,
+    val parentRarityToken: String,
+)
 
 /**
  * Deterministic, index-only tree geometry — no pixel measurement. Each lane's trunk is
  * shared by every child of the same parent, running from the topmost child's row down to
  * the parent's own row.
  */
-private fun buildConnectorMap(rows: List<EditorTaskUi>): Map<Int, Map<Int, ConnectorSegment>> {
+internal fun parentIndexForConnector(rows: List<EditorTaskUi>, childIndex: Int): Int? {
+    val child = rows.getOrNull(childIndex) ?: return null
+    if (child.depth == 0) return null
+    return (childIndex + 1 until rows.size).firstOrNull { rows[it].depth == child.depth - 1 }
+}
+
+internal fun buildConnectorMap(rows: List<EditorTaskUi>): Map<Int, Map<Int, ConnectorSegment>> {
     data class Key(val laneDepth: Int, val parentIndex: Int)
 
     val startByKey = mutableMapOf<Key, Int>()
     rows.forEachIndexed { index, row ->
         if (row.depth > 0) {
-            val parentIndex = (index + 1 until rows.size).firstOrNull { rows[it].depth == row.depth - 1 } ?: return@forEachIndexed
+            val parentIndex = parentIndexForConnector(rows, index) ?: return@forEachIndexed
             val key = Key(row.depth - 1, parentIndex)
             val existing = startByKey[key]
             if (existing == null || index < existing) startByKey[key] = index
@@ -513,11 +515,14 @@ private fun buildConnectorMap(rows: List<EditorTaskUi>): Map<Int, Map<Int, Conne
     startByKey.forEach { (key, start) ->
         for (rowIndex in start..key.parentIndex) {
             val segment = when (rowIndex) {
-                start -> ConnectorSegment.CenterToBottom
-                key.parentIndex -> ConnectorSegment.TopToCenter
-                else -> ConnectorSegment.Full
+                start -> ConnectorSegmentShape.CenterToBottom
+                key.parentIndex -> ConnectorSegmentShape.TopToCenter
+                else -> ConnectorSegmentShape.Full
             }
-            byRow.getOrPut(rowIndex) { mutableMapOf() }[key.laneDepth] = segment
+            byRow.getOrPut(rowIndex) { mutableMapOf() }[key.laneDepth] = ConnectorSegment(
+                shape = segment,
+                parentRarityToken = rows[key.parentIndex].rarityToken,
+            )
         }
     }
     return byRow
@@ -560,14 +565,16 @@ private fun RailEditorTree(
                 fun laneX(depth: Int): Float = (baseLaneOffset + (depth * laneStep.value).dp).toPx()
                 rowSegments.forEach { (laneDepth, segment) ->
                     val x = laneX(laneDepth)
-                    when (segment) {
-                        ConnectorSegment.Full -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, size.height + bleed), stroke)
-                        ConnectorSegment.CenterToBottom -> drawLine(RailColors.rail, Offset(x, centerY), Offset(x, size.height + bleed), stroke)
-                        ConnectorSegment.TopToCenter -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, centerY), stroke)
+                    val color = railRarityColor(segment.parentRarityToken)
+                    when (segment.shape) {
+                        ConnectorSegmentShape.Full -> drawLine(color, Offset(x, -bleed), Offset(x, size.height + bleed), stroke)
+                        ConnectorSegmentShape.CenterToBottom -> drawLine(color, Offset(x, centerY), Offset(x, size.height + bleed), stroke)
+                        ConnectorSegmentShape.TopToCenter -> drawLine(color, Offset(x, -bleed), Offset(x, centerY), stroke)
                     }
                 }
-                if (row.depth > 0) {
-                    drawLine(RailColors.rail, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), stroke)
+                parentIndexForConnector(uiState.editorItems, index)?.let { parentIndex ->
+                    val parentColor = railRarityColor(uiState.editorItems[parentIndex].rarityToken)
+                    drawLine(parentColor, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), stroke)
                 }
             }
             Row(
@@ -588,6 +595,7 @@ private fun RailEditorTree(
                         Box(
                             Modifier
                                 .size(iconSize)
+                                .border(2.dp, rc, CircleShape)
                                 .clip(CircleShape)
                                 .background(RailColors.node),
                             contentAlignment = Alignment.Center,
