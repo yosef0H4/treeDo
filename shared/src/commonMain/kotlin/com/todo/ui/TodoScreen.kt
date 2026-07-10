@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -549,15 +550,56 @@ private fun RailEditorTree(
             } else {
                 Modifier
             }
+            val rowSegments = connectorMap[index].orEmpty()
+            val connectorModifier = Modifier.drawBehind {
+                val stroke = 2.dp.toPx()
+                // Rows are separated by vertical padding; extend trunk segments past the
+                // row bounds so adjacent rows' segments meet and read as one line.
+                val bleed = 40.dp.toPx()
+                val centerY = size.height / 2f
+                fun laneX(depth: Int): Float = (baseLaneOffset + (depth * laneStep.value).dp).toPx()
+                rowSegments.forEach { (laneDepth, segment) ->
+                    val x = laneX(laneDepth)
+                    when (segment) {
+                        ConnectorSegment.Full -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, size.height + bleed), stroke)
+                        ConnectorSegment.CenterToBottom -> drawLine(RailColors.rail, Offset(x, centerY), Offset(x, size.height + bleed), stroke)
+                        ConnectorSegment.TopToCenter -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, centerY), stroke)
+                    }
+                }
+                if (row.depth > 0) {
+                    drawLine(RailColors.rail, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), stroke)
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().elementScrim().padding(top = 12.dp, bottom = 12.dp),
             ) {
-                Spacer(Modifier.width(24.dp))
+                Row(
+                    modifier = Modifier.weight(1f).then(toggleModifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(laneAreaWidth).then(connectorModifier)) {
+                    Box(
+                        Modifier
+                            .offset(x = laneOffset - 24.dp)
+                            .size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(iconSize)
+                                .clip(CircleShape)
+                                .background(RailColors.node),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(row.item.icon, fontSize = iconFontSize)
+                        }
+                    }
+                }
                 Column(
-                    modifier = Modifier.weight(1f).then(toggleModifier).padding(vertical = 4.dp),
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
-                    horizontalAlignment = Alignment.End,
+                    horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
                         row.item.title,
@@ -565,9 +607,9 @@ private fun RailEditorTree(
                         fontFamily = serif,
                         fontSize = if (!row.isLeafTask) 22.sp else 18.sp,
                         fontWeight = if (!row.isLeafTask) FontWeight.SemiBold else FontWeight.Normal,
-                        textAlign = TextAlign.End,
+                        textAlign = TextAlign.Start,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (row.basePoints > 0) Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Text(RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes), color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
                         if (!row.isLeafTask) {
@@ -576,51 +618,22 @@ private fun RailEditorTree(
                         if (row.canExpand) Text(if (row.item.isExpanded) "▾" else "▸", color = RailColors.dim, fontSize = 13.sp)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { onAddChild(row.item.id) }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(15.dp))
+                Row(
+                    modifier = Modifier.width(96.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { onAddChild(row.item.id) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = { onEdit(row.item) }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(15.dp))
-                    }
-                }
-                val rowSegments = connectorMap[index].orEmpty()
-                val connectorModifier = Modifier.drawBehind {
-                    val stroke = 2.dp.toPx()
-                    // Rows are separated by vertical padding; extend trunk segments past the
-                    // row bounds so adjacent rows' segments meet and read as one line.
-                    val bleed = 40.dp.toPx()
-                    val centerY = size.height / 2f
-                    fun laneX(depth: Int): Float = size.width - (baseLaneOffset + (depth * laneStep.value).dp).toPx()
-                    rowSegments.forEach { (laneDepth, segment) ->
-                        val x = laneX(laneDepth)
-                        when (segment) {
-                            ConnectorSegment.Full -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, size.height + bleed), stroke)
-                            ConnectorSegment.CenterToBottom -> drawLine(RailColors.rail, Offset(x, centerY), Offset(x, size.height + bleed), stroke)
-                            ConnectorSegment.TopToCenter -> drawLine(RailColors.rail, Offset(x, -bleed), Offset(x, centerY), stroke)
-                        }
-                    }
-                    if (row.depth > 0) {
-                        drawLine(RailColors.rail, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), stroke)
-                    }
-                }
-                Box(Modifier.width(laneAreaWidth).then(connectorModifier).then(toggleModifier), contentAlignment = Alignment.CenterEnd) {
-                    Box(
-                        Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = laneOffset - (iconSize / 2))
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .size(iconSize)
-                            .clip(CircleShape)
-                            .background(RailColors.node),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(row.item.icon, fontSize = iconFontSize)
+                    IconButton(onClick = { onEdit(row.item) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
     }
+}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -672,19 +685,6 @@ private fun RailEditSheet(
                     enabled = !isRoot,
                     colors = railFieldColors(),
                 )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("📝", "🧠", "💪", "📚", "🚀", "🔍", "📌", "☀️").forEach { e ->
-                    val selected = icon == e
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) RailColors.field else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { icon = e },
-                        contentAlignment = Alignment.Center,
-                    ) { Text(e, fontSize = 18.sp) }
-                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = kind == NodeKind.TASK, onClick = { if (!isRoot) kind = NodeKind.TASK }, label = { Text("Task") }, enabled = !isRoot, colors = railChipColors())
