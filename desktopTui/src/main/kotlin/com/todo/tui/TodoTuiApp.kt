@@ -112,7 +112,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         pendingMainAction = PendingMainAction(item.id, succeeded = false)
                         actionScope.launch {
                             delay(1_000)
-                            viewModel.markFail(item)
+                            viewModel.markSkip(item)
                             pendingMainAction = null
                         }
                     }

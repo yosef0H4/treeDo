@@ -153,7 +153,7 @@ fun TodoScreen(
     onSync: () -> Unit,
     onToggleMode: () -> Unit,
     onMarkSuccess: (TodoItem) -> Unit,
-    onMarkFail: (TodoItem) -> Unit,
+    onMarkSkip: (TodoItem) -> Unit,
     onToggleExpanded: (String) -> Unit,
     onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?) -> Unit,
     onUpdateItem: (TodoItem, String, NodeKind, String, Int?, TaskRarity?) -> Unit,
@@ -173,7 +173,7 @@ fun TodoScreen(
                 RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings })
                 if (uiState.mode == ScreenMode.MAIN) {
                     RailRankModule(uiState.rankProgress, serif, mono)
-                    RailMainList(uiState.mainItems, onMarkSuccess, onMarkFail, serif, sans, mono)
+                    RailMainList(uiState.mainItems, onMarkSuccess, onMarkSkip, serif, sans, mono)
                 } else {
                     RailEditorTree(
                         uiState = uiState,
@@ -356,7 +356,7 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
 private fun RailMainList(
     mainItems: List<MainTaskUi>,
     onMarkSuccess: (TodoItem) -> Unit,
-    onMarkFail: (TodoItem) -> Unit,
+    onMarkSkip: (TodoItem) -> Unit,
     serif: FontFamily,
     sans: FontFamily,
     mono: FontFamily,
@@ -394,7 +394,7 @@ private fun RailMainList(
                                 dismissedDueAts = dismissedDueAts + (row.item.id to row.item.nextDueAt)
                                 when (value) {
                                     SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
-                                    SwipeToDismissBoxValue.EndToStart -> onMarkFail(row.item)
+                                    SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
                                     SwipeToDismissBoxValue.Settled -> Unit
                                 }
                             }

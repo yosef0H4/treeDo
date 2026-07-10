@@ -41,7 +41,7 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
             viewModel.setMode(if (uiState.mode == ScreenMode.MAIN) ScreenMode.EDITOR else ScreenMode.MAIN)
         },
         onMarkSuccess = viewModel::markSuccess,
-        onMarkFail = viewModel::markFail,
+        onMarkSkip = viewModel::markSkip,
         onToggleExpanded = viewModel::toggleExpanded,
         onAddItem = viewModel::addItem,
         onUpdateItem = viewModel::updateItem,

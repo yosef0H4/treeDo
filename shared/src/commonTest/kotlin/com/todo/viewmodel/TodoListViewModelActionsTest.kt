@@ -31,7 +31,7 @@ private class FakeSyncer : Syncer {
 
 /**
  * Covers the ViewModel action gap found while promoting the Rail UI: addItem/markSuccess/
- * markFail/toggleExpanded had no direct test coverage before this. Uses real dispatchers +
+ * markSkip/toggleExpanded had no direct test coverage before this. Uses real dispatchers +
  * polling (not runTest's virtual scheduler) because TodoRepository hops onto the real
  * Dispatchers.Default internally, which a virtual TestDispatcher can't fast-forward through.
  */
@@ -104,7 +104,7 @@ class TodoListViewModelActionsTest {
     // range starting rankMmr avoids promotion/demotion wraparound so a plain "did it change" check
     // is meaningful without duplicating the formula assertions.
     @Test
-    fun markSuccessAndMarkFailBothPersistAMmrChange() = runBlocking {
+    fun markSuccessAndMarkSkipBothPersistAMmrChange() = runBlocking {
         val repoA = repo()
         val vmA = TodoListViewModel(repoA, FakeSyncer())
         awaitUntil { repoA.getAllItems().isNotEmpty() }
@@ -125,7 +125,7 @@ class TodoListViewModelActionsTest {
         repoB.upsert(testTask(id = "skip-task", title = "Skip", time = 60, rarity = TaskRarity.RARE))
         val skipItem = awaitItem(repoB, "skip-task")
 
-        vmB.markFail(skipItem)
+        vmB.markSkip(skipItem)
         awaitUntil { repoB.getProfile().rankMmr != 6_000 }
         assertTrue(repoB.getProfile().rankMmr < 6_000, "skip should decrease mmr")
     }

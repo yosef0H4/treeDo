@@ -23,7 +23,7 @@ class WatchActionHandler(
         commandSender.sendSuccess(item.id)
     }
 
-    suspend fun markFail(item: TodoItem) {
+    suspend fun markSkip(item: TodoItem) {
         advanceLocally(item, RankingSystem.OutcomeType.MANUAL_SKIP)
         commandSender.sendFail(item.id)
     }

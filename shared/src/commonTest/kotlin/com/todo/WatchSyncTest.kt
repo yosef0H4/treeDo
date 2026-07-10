@@ -20,7 +20,7 @@ class WatchSyncTest {
         repo.ensureDayRoot()
         repo.upsert(testTask(id = "a", title = "Task", time = 120, dueAt = 2_000))
 
-        handler.markFail(repo.getById("a")!!)
+        handler.markSkip(repo.getById("a")!!)
 
         assertEquals(listOf("a"), sender.failures)
         assertTrue((repo.getById("a")!!.nextDueAt ?: 0L) > 2_000L)

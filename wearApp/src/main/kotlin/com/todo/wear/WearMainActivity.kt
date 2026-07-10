@@ -72,7 +72,7 @@ fun WearTodoApp(
                     )
                 }
                 item {
-                    Button(onClick = { scope.launch { actionHandler.markFail(uiState.mainItems.first().item) } }) { Text(">> Skip") }
+                    Button(onClick = { scope.launch { actionHandler.markSkip(uiState.mainItems.first().item) } }) { Text(">> Skip") }
             }
                 item {
                     Text(uiState.rankProgress.rank.name.replace('_', ' '), style = MaterialTheme.typography.caption2)

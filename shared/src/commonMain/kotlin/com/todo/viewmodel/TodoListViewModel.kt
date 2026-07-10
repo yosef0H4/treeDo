@@ -171,7 +171,7 @@ class TodoListViewModel(
 
     fun markSuccess(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.SUCCESS)
 
-    fun markFail(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.MANUAL_SKIP)
+    fun markSkip(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.MANUAL_SKIP)
 
     private fun advanceItem(item: TodoItem, outcomeType: RankingSystem.OutcomeType) {
         val now = Clock.System.now().toEpochMilliseconds()
