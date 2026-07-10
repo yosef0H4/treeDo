@@ -84,5 +84,10 @@ for v in 1 2 3 4 5; do
   capture "${ARTIFACT_DIR}/demo${v}-editor.png" "$v" editor
 done
 
+# Rank-module demos (6-10) only render the main screen — no editor variant.
+for v in 6 7 8 9 10; do
+  capture "${ARTIFACT_DIR}/demo${v}-main.png" "$v" main
+done
+
 echo "Saved demo screenshots to ${ARTIFACT_DIR}:"
 ls -1 "${ARTIFACT_DIR}"/demo*.png

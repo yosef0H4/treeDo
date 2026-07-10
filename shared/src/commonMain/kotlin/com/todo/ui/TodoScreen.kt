@@ -1,6 +1,7 @@
 package com.todo.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,6 +71,8 @@ import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
 import com.todo.model.DEFAULT_ICON
 import com.todo.model.NodeKind
+import com.todo.model.Rank
+import com.todo.model.RankProgress
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
@@ -146,8 +152,9 @@ fun TodoScreen(
     MaterialTheme(colorScheme = RailDarkScheme) {
         Box(Modifier.fillMaxSize().background(RailColors.bg)) {
             Column(Modifier.fillMaxSize()) {
-                RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, sans = sans, serif = serif, mono = mono)
+                RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings })
                 if (uiState.mode == ScreenMode.MAIN) {
+                    RailRankModule(uiState.rankProgress, serif, mono)
                     RailMainList(uiState.mainItems, onMarkSuccess, onMarkFail, serif, sans, mono)
                 } else {
                     RailEditorTree(
@@ -217,17 +224,11 @@ private fun RailTopBar(
     onSync: () -> Unit,
     onToggleMode: () -> Unit,
     onSettings: () -> Unit,
-    sans: FontFamily,
-    serif: FontFamily,
-    mono: FontFamily,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp),
     ) {
-        Text(uiState.rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }, color = RailColors.dim, fontFamily = serif, fontSize = 18.sp)
-        Spacer(Modifier.width(10.dp))
-        Text("· ${(uiState.rankProgress.progress * 100).toInt()}%", color = RailColors.faint, fontFamily = mono, fontSize = 13.sp)
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
@@ -239,6 +240,79 @@ private fun RailTopBar(
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+private val RANK_EMOJI: Map<Rank, String> = mapOf(
+    Rank.BRONZE to "🥉",
+    Rank.SILVER to "🥈",
+    Rank.GOLD to "🥇",
+    Rank.PLATINUM to "💎",
+    Rank.DIAMOND to "💠",
+    Rank.MASTER to "👑",
+    Rank.GRAND_MASTER to "🏆",
+)
+
+private fun groupThousands(value: Int): String {
+    val digits = value.toString()
+    val sb = StringBuilder()
+    for ((i, c) in digits.withIndex()) {
+        val fromEnd = digits.length - i
+        if (i > 0 && fromEnd % 3 == 0) sb.append(',')
+        sb.append(c)
+    }
+    return sb.toString()
+}
+
+/**
+ * Non-interactive display module: circular progress ring for the current rank.
+ * Static information only — no clickable affordances — so it can live in the
+ * low-frequency top zone while the task list keeps the bottom, thumb-reachable.
+ */
+@Composable
+private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily) {
+    val rankLabel = rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(148.dp)) {
+                val stroke = 10.dp.toPx()
+                val diameter = size.minDimension - stroke
+                val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                val arcSize = Size(diameter, diameter)
+                drawArc(
+                    color = RailColors.rail,
+                    startAngle = -90f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawArc(
+                    color = railRarityColor(TaskRarity.RARE),
+                    startAngle = -90f,
+                    sweepAngle = 360f * rankProgress.progress.coerceIn(0f, 1f),
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(RANK_EMOJI[rankProgress.rank] ?: "🥉", fontSize = 30.sp)
+                Text(rankLabel, color = RailColors.text, fontFamily = serif, fontSize = 16.sp)
+                Text("${(rankProgress.progress * 100).toInt()}%", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
+            }
+        }
+        Text(
+            "${groupThousands(rankProgress.mmrRemaining)} MMR to next rank",
+            color = RailColors.dim,
+            fontFamily = mono,
+            fontSize = 12.sp,
+        )
     }
 }
 

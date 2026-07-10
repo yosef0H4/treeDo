@@ -25,6 +25,12 @@ It documents specific, previously-hit failure modes in this codebase — modifie
 that silently absorb padding, decoration modifiers that accidentally participate in layout,
 and stale `onGloballyPositioned` state — plus the debugging method that resolved them.
 
+## Thumb-reachability rule of thumb
+
+This is a mobile-first, thumb-first UI: everything important should be reachable one-handed, near where a thumb naturally rests while holding the phone. That is why the task tree and its per-row actions (check, skip, add, edit) anchor toward the bottom of the screen instead of the top, and why the main navigation/mode rail runs down the right edge rather than across the top. Low-frequency, low-stakes controls (settings, refresh, top-level chrome) are the ones allowed to sit up top or in corners, since reaching them occasionally is fine.
+
+When adding or repositioning UI elements, default to keeping frequently-used controls and the primary content (the task tree) low on the screen and along the right edge, and push secondary/rarely-used elements away from that zone. Apply this to both `desktopApp` and `desktopTui` per the shared-behavior rule above.
+
 ## Build safety
 
 Never run a full `./gradlew build` or other whole-project aggregate build/lint task in this repo. It has crashed the machine before from resource pressure.
