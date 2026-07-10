@@ -105,11 +105,73 @@ object TaskTree {
         return rows
     }
 
+    private val URGENCY_COMPARATOR: Comparator<TodoItem> =
+        compareBy<TodoItem> { it.nextDueAt ?: Long.MAX_VALUE }.thenByDescending { it.effectiveRarity.weight }
+
+    fun sortedByUrgency(items: List<TodoItem>): List<TodoItem> = items.sortedWith(URGENCY_COMPARATOR)
+
     fun actionableLeafTasks(items: List<TodoItem>): List<TodoItem> {
         val active = items.filter { !it.deleted }
         val childIds = active.groupBy { it.parentId }
-        return active.filter { it.kind == NodeKind.TASK && childIds[it.id].isNullOrEmpty() && it.id != DAY_ROOT_ID }
-            .sortedBy { it.nextDueAt ?: Long.MAX_VALUE }
+        return sortedByUrgency(
+            active.filter { it.kind == NodeKind.TASK && childIds[it.id].isNullOrEmpty() && it.id != DAY_ROOT_ID },
+        )
+    }
+
+    /**
+     * Task-folders (a TASK with children) only ever expose the single most-urgent leaf beneath
+     * them; plain FOLDERs pass every child's resolution through independently. Recomputed fresh
+     * each call, never a persisted/rotating index.
+     */
+    fun currentRepresentativeLeaves(items: List<TodoItem>): List<TodoItem> {
+        val active = items.filter { !it.deleted }
+        val children = active.groupBy { it.parentId }
+
+        lateinit var singleRepresentative: (TodoItem) -> TodoItem?
+
+        // Walks a set of siblings, treating each independently (not as alternatives of one slot):
+        // leaves pass through, task-folders collapse to their single representative, plain
+        // folders recurse into their own children the same way.
+        fun collectRepresentatives(nodes: List<TodoItem>): List<TodoItem> = nodes.flatMap { child ->
+            val childKids = children[child.id].orEmpty()
+            when {
+                childKids.isEmpty() -> if (child.kind == NodeKind.TASK) listOf(child) else emptyList()
+                child.kind == NodeKind.FOLDER -> collectRepresentatives(childKids)
+                else -> listOfNotNull(singleRepresentative(child))
+            }
+        }
+
+        // Resolves a task-folder (TASK with children) to the single most-urgent leaf beneath it.
+        singleRepresentative = fun(item: TodoItem): TodoItem? {
+            val kids = children[item.id].orEmpty()
+            if (kids.isEmpty()) return if (item.kind == NodeKind.TASK) item else null
+            return sortedByUrgency(collectRepresentatives(kids)).firstOrNull()
+        }
+
+        val root = active.firstOrNull { it.id == DAY_ROOT_ID } ?: return emptyList()
+        return sortedByUrgency(collectRepresentatives(children[root.id].orEmpty()).distinctBy { it.id })
+    }
+
+    data class RepresentativePath(val leaf: TodoItem, val pathIds: Set<String>)
+
+    /** Same resolution as [currentRepresentativeLeaves], but for one task-folder, keeping the ancestor chain. */
+    fun currentRepresentativePath(items: List<TodoItem>, taskFolderId: String): RepresentativePath? {
+        val active = items.filter { !it.deleted }
+        val children = active.groupBy { it.parentId }
+        val byId = active.associateBy { it.id }
+
+        fun resolveWithPath(item: TodoItem): List<TodoItem>? {
+            val kids = children[item.id].orEmpty()
+            if (kids.isEmpty()) return if (item.kind == NodeKind.TASK) listOf(item) else null
+            val childPaths = kids.mapNotNull { resolveWithPath(it) }
+            val best = childPaths.minWithOrNull(compareBy<List<TodoItem>> { it.last().nextDueAt ?: Long.MAX_VALUE }
+                .thenByDescending { it.last().effectiveRarity.weight }) ?: return null
+            return listOf(item) + best
+        }
+
+        val start = byId[taskFolderId] ?: return null
+        val path = resolveWithPath(start) ?: return null
+        return RepresentativePath(leaf = path.last(), pathIds = path.map { it.id }.toSet())
     }
 
     fun hasActionableLeafDescendant(items: List<TodoItem>, rootId: String): Boolean {

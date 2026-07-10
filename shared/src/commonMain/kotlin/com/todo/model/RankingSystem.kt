@@ -24,21 +24,40 @@ object RankingSystem {
 
     fun basePointsByTask(items: List<TodoItem>): Map<String, Int> {
         val active = items.filter { !it.deleted }
-        val leafTasks = TaskTree.actionableLeafTasks(active)
-        val result = leafTasks.associate { it.id to 0 }.toMutableMap()
-        if (active.none { it.id == DAY_ROOT_ID }) return result
+        val children = active.groupBy { it.parentId }
+        val result = mutableMapOf<String, Int>()
+        val root = active.firstOrNull { it.id == DAY_ROOT_ID } ?: return result
 
-        // Only actionable leaf tasks participate in the dynamic pool. A task with
-        // children is a task folder, not a scoring entity; folders are also
-        // organizational only. Effective rarity is already inherited by each leaf.
-        val totalWeight = leafTasks.sumOf { it.effectiveRarity.weight }
-        leafTasks.forEach { task ->
-            result[task.id] = if (totalWeight <= 0 || task.effectiveRarity.weight == 0) {
-                0
-            } else {
-                ((TASK_POINT_POOL * task.effectiveRarity.weight) / totalWeight).toInt()
+        fun hasLeaf(node: TodoItem): Boolean {
+            val kids = children[node.id].orEmpty()
+            return if (kids.isEmpty()) node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID
+            else kids.any { hasLeaf(it) }
+        }
+
+        // The 2000-point daily pool is split hierarchically: each node hands its budget down to
+        // its children in proportion to their (inherited) rarity weight, recursing until it
+        // reaches leaf tasks. So a task folder has a fixed worth set by its OWN rarity, and
+        // breaking it into sub-steps divides that worth among them rather than inflating the
+        // total — one epic task folder is worth the same whether it holds one child or five.
+        // Folders are transparent containers that subdivide the same way. Common (weight 0)
+        // leaves receive 0, acting as reminders. Empty branches are skipped so their share isn't
+        // lost. This value is fixed per leaf regardless of which sibling is currently surfaced;
+        // "one at a time" is a display/timeout concept, handled by currentRepresentativeLeaves.
+        fun distribute(node: TodoItem, budget: Double) {
+            val kids = children[node.id].orEmpty()
+            if (kids.isEmpty()) {
+                if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) result[node.id] = budget.toInt()
+                return
+            }
+            val eligible = kids.filter { hasLeaf(it) }
+            val totalWeight = eligible.sumOf { it.effectiveRarity.weight }
+            eligible.forEach { child ->
+                val share = if (totalWeight <= 0) 0.0 else budget * child.effectiveRarity.weight / totalWeight
+                distribute(child, share)
             }
         }
+
+        distribute(root, TASK_POINT_POOL)
         return result
     }
 

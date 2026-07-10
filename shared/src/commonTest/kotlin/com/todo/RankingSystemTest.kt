@@ -61,6 +61,32 @@ class RankingSystemTest {
         assertEquals(mapOf("leaf" to 2000), points)
     }
 
+    @Test
+    fun taskFolderSplitsItsShareAmongAllOfItsChildren() {
+        // Day > task(uncommon), task2(rare), task3(epic task-folder) > [fasd(epic), fsad(epic)].
+        // Top level splits 2000 by weight 1:2:3 → task 333, task2 666, task3 1000. task3's 1000
+        // then splits evenly between its two epic children → fasd 500, fsad 500.
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("task", "task", rarity = TaskRarity.UNCOMMON),
+                testTask("task2", "task2", rarity = TaskRarity.RARE),
+                testTask("task3", "task3", rarity = TaskRarity.EPIC),
+                testTask("fasd", "fasd", parentId = "task3", rarity = TaskRarity.EPIC),
+                testTask("fsad", "fsad", parentId = "task3", rarity = TaskRarity.EPIC),
+            ),
+            now = 1,
+        )
+
+        val points = RankingSystem.basePointsByTask(items)
+
+        assertEquals(333, points["task"])
+        assertEquals(666, points["task2"])
+        assertEquals(500, points["fasd"])
+        assertEquals(500, points["fsad"])
+        // The folder itself is not a scoring entity; only its leaves carry points.
+        assertEquals(null, points["task3"])
+    }
+
     private fun testFolder(id: String, title: String, parentId: String, rarity: TaskRarity): TodoItem = TodoItem(
         id = id,
         parentId = parentId,

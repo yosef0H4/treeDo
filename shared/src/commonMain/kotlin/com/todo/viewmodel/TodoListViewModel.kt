@@ -45,6 +45,9 @@ data class EditorTaskUi(
     val basePoints: Int,
     val rarityLabel: String,
     val rarityToken: String,
+    val currentDescendantTitle: String? = null,
+    val currentDescendantRarityLabel: String? = null,
+    val activePathIds: Set<String> = emptySet(),
 )
 
 data class UiState(
@@ -55,6 +58,9 @@ data class UiState(
     val mode: ScreenMode = ScreenMode.MAIN,
     val loading: Boolean = false,
     val error: String? = null,
+    val currentTaskTitle: String? = null,
+    val currentTaskRarityLabel: String? = null,
+    val currentTaskPathIds: Set<String> = emptySet(),
 )
 
 class TodoListViewModel(
@@ -70,7 +76,8 @@ class TodoListViewModel(
     val uiState: StateFlow<UiState> = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
         val now = Clock.System.now().toEpochMilliseconds()
         val points = RankingSystem.basePointsByTask(items)
-        val mainItems = TaskTree.actionableLeafTasks(items)
+        val representativeLeaves = TaskTree.currentRepresentativeLeaves(items)
+        val mainItems = representativeLeaves
             .take(4)
             .map {
                 MainTaskUi(
@@ -82,6 +89,11 @@ class TodoListViewModel(
                 )
             }
         val editorRows = TaskTree.visibleEditorRows(items).map {
+            val representativePath = if (it.item.kind == NodeKind.TASK && it.canExpand) {
+                TaskTree.currentRepresentativePath(items, it.item.id)
+            } else {
+                null
+            }
             EditorTaskUi(
                 item = it.item,
                 depth = it.depth,
@@ -93,14 +105,24 @@ class TodoListViewModel(
                 basePoints = points[it.item.id] ?: 0,
                 rarityLabel = RankingSystem.rarityLabel(it.item.effectiveRarity),
                 rarityToken = it.item.effectiveRarity.name,
+                currentDescendantTitle = representativePath?.leaf?.title,
+                currentDescendantRarityLabel = representativePath?.leaf?.let { leaf -> RankingSystem.rarityLabel(leaf.effectiveRarity) },
+                activePathIds = representativePath?.pathIds ?: emptySet(),
             )
         }
+        val currentTask = representativeLeaves.firstOrNull()
+        // The day root is the task-folder for everything: this is the single continuous chain
+        // from the root down to the globally most-urgent leaf, used to highlight that path.
+        val dayRootPath = TaskTree.currentRepresentativePath(items, DAY_ROOT_ID)
         UiState(
             mainItems = mainItems,
             editorItems = editorRows,
             rankProgress = RankingSystem.progress(profile, settings.rankTargetMmr),
             settings = settings,
             mode = mode,
+            currentTaskTitle = currentTask?.title,
+            currentTaskRarityLabel = currentTask?.let { RankingSystem.rarityLabel(it.effectiveRarity) },
+            currentTaskPathIds = dayRootPath?.pathIds ?: emptySet(),
         )
     }.catch { emit(UiState(error = it.message)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
@@ -209,7 +231,7 @@ class TodoListViewModel(
             val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
             var currentProfile = repo.getProfile()
             val basePoints = RankingSystem.basePointsByTask(currentItems)
-            TaskTree.actionableLeafTasks(currentItems).forEach { item ->
+            TaskTree.currentRepresentativeLeaves(currentItems).forEach { item ->
                 if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
                     currentProfile = RankingSystem.applyOutcome(
                         currentProfile,

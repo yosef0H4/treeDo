@@ -72,6 +72,137 @@ class TaskTreeTest {
         )
         assertTrue(TaskTree.hasActionableLeafDescendant(populatedBranch, "parent"))
     }
+
+    @Test
+    fun representativeLeavesUnaffectedWhenThereAreNoTaskFolders() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("solo", title = "Solo", dueAt = 2_000),
+                testTask("other", title = "Other", dueAt = 1_000),
+            ),
+            now = 1,
+        )
+
+        val titles = TaskTree.currentRepresentativeLeaves(items).map { it.title }
+
+        assertEquals(listOf("Other", "Solo"), titles)
+    }
+
+    @Test
+    fun taskFolderOnlyExposesNearestDueChild() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("pushups", title = "Pushups", parentId = "workout", time = 60, dueAt = 5_000),
+                testTask("pullups", title = "Pullups", parentId = "workout", time = 30, dueAt = 3_000),
+            ),
+            now = 1,
+        )
+
+        val leaves = TaskTree.currentRepresentativeLeaves(items)
+
+        assertEquals(listOf("Pullups"), leaves.map { it.title })
+    }
+
+    @Test
+    fun tiedDeadlinesBreakByHigherRarity() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000, rarity = TaskRarity.COMMON),
+                testTask("pullups", title = "Pullups", parentId = "workout", dueAt = 5_000, rarity = TaskRarity.MYTHIC),
+            ),
+            now = 1,
+        )
+
+        val leaves = TaskTree.currentRepresentativeLeaves(items)
+
+        assertEquals(listOf("Pullups"), leaves.map { it.title })
+    }
+
+    @Test
+    fun nestedTaskFoldersBubbleUpASingleLeaf() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000),
+                testTask("doPushups", title = "Do 5 pushups", parentId = "pushups", dueAt = 2_000),
+                testTask("relax", title = "Relax", parentId = "pushups", dueAt = 4_000),
+            ),
+            now = 1,
+        )
+
+        val leaves = TaskTree.currentRepresentativeLeaves(items)
+
+        assertEquals(listOf("Do 5 pushups"), leaves.map { it.title })
+    }
+
+    @Test
+    fun plainFolderKeepsIndependentTaskFoldersSeparate() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testNode("chores", title = "Chores"),
+                testTask("workout", title = "Workout", parentId = "chores", dueAt = 1_000),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000),
+                testTask("pullups", title = "Pullups", parentId = "workout", dueAt = 3_000),
+                testTask("cleaning", title = "Cleaning", parentId = "chores", dueAt = 2_000),
+                testTask("dishes", title = "Dishes", parentId = "cleaning", dueAt = 500),
+                testTask("laundry", title = "Laundry", parentId = "cleaning", dueAt = 4_000),
+            ),
+            now = 1,
+        )
+
+        val titles = TaskTree.currentRepresentativeLeaves(items).map { it.title }
+
+        assertEquals(listOf("Dishes", "Pullups"), titles)
+    }
+
+    @Test
+    fun hiddenSiblingIsNotOverdueEvenPastItsOwnDeadline() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 100),
+                testTask("pullups", title = "Pullups", parentId = "workout", dueAt = 5_000),
+            ),
+            now = 1,
+        )
+
+        val leaves = TaskTree.currentRepresentativeLeaves(items)
+
+        assertEquals(listOf("Pushups"), leaves.map { it.title })
+    }
+
+    @Test
+    fun representativePathIncludesFolderAndLeafChain() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000),
+                testTask("doPushups", title = "Do 5 pushups", parentId = "pushups", dueAt = 2_000),
+                testTask("relax", title = "Relax", parentId = "pushups", dueAt = 4_000),
+            ),
+            now = 1,
+        )
+
+        val path = TaskTree.currentRepresentativePath(items, "workout")
+
+        assertEquals("Do 5 pushups", path?.leaf?.title)
+        assertEquals(setOf("workout", "pushups", "doPushups"), path?.pathIds)
+    }
+
+    @Test
+    fun representativePathIsNullForEmptyTaskFolder() {
+        val withEmptyFolder = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("solo-parent", title = "Solo parent", dueAt = 1_000),
+                testNode("empty-folder", title = "Empty", parentId = "solo-parent"),
+            ),
+            now = 1,
+        )
+
+        assertEquals(null, TaskTree.currentRepresentativePath(withEmptyFolder, "solo-parent"))
+    }
 }
 
 private fun testNode(

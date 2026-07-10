@@ -180,6 +180,28 @@ class TodoListViewModelActionsTest {
         assertEquals(!before, repo.getById("folder")!!.isExpanded)
     }
 
+    @Test
+    fun refreshOverdueTasksNeverPenalizesAHiddenTaskFolderSibling() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        val originalProfile = RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0)
+        repo.setProfile(originalProfile)
+        repo.upsert(testTask(id = "workout", title = "Workout", time = 60, dueAt = 1_000, rarity = TaskRarity.RARE))
+        // "pushups" is overdue but hidden behind "pullups" (the nearer-due representative).
+        repo.upsert(testTask(id = "pushups", title = "Pushups", parentId = "workout", time = 60, dueAt = 100, rarity = TaskRarity.RARE))
+        repo.upsert(testTask(id = "pullups", title = "Pullups", parentId = "workout", time = 60, dueAt = 5_000, rarity = TaskRarity.RARE))
+        awaitItem(repo, "pushups")
+        awaitItem(repo, "pullups")
+        val pushupsBefore = repo.getById("pushups")!!.nextDueAt
+
+        vm.refreshOverdueTasks()
+        delay(300)
+
+        assertEquals(originalProfile.rankMmr, repo.getProfile().rankMmr, "hidden overdue sibling should not be penalized")
+        assertEquals(pushupsBefore, repo.getById("pushups")!!.nextDueAt, "hidden sibling's own deadline should not advance either")
+    }
+
     private suspend fun awaitItem(repo: TodoRepository, id: String): TodoItem {
         awaitUntil { repo.getById(id) != null }
         return repo.getById(id)!!
