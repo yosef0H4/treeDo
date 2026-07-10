@@ -1,5 +1,17 @@
 This app is currently under development.
 
+## Philosophy: why this app is shaped the way it is
+
+This is a to-do app designed specifically for ADHD, not a generic task list with ADHD branding. Every core mechanic below exists to counter a specific, documented ADHD trait. When adding features, prefer changes that reinforce these mechanics over ones that dilute them (e.g. don't add a plain clock-time display, don't make failure silent/free, don't let the main screen show more than a handful of items).
+
+- **Deadlines, not clock time.** ADHD involves a real deficit in time perception ("time blindness") — a clock time like "5pm" doesn't register, but "3h left" does. Every task has a `nextDueAt` deadline, always shown to the user as a relative countdown (`RecurringTaskScheduler.formatCountdown`), never as a bare clock time.
+- **Deadline pressure is the motivator, not a nag.** ADHD attention is often dopamine/norepinephrine-driven and responds to real urgency, not gentle reminders. Missing a deadline is a real, scored failure (`TIMEOUT_FAIL`), not a passive notification.
+- **Ranked-game scoring on purpose.** Points, rank tiers, and MMR-style gain/loss (`RankingSystem.kt`) are deliberately game-like, the same loop that makes ranked games compelling is used to make follow-through compelling. Manually skipping a task is honest, so it's penalized at half the rate of silently timing out — don't make skip free, and don't make it as costly as a real failure.
+- **Rarity reflects how much you care, not difficulty.** A `COMMON` task carries zero scoring weight and effectively behaves like a reminder; higher rarities claim a bigger share of the fixed daily point pool. Let users express importance via rarity, don't infer importance from task content.
+- **Small, single-item surfacing to avoid task paralysis.** ADHD executive function struggles with ambiguous, multi-step tasks held all at once. Any task with children is just an organizational "task folder" — only leaf tasks are actionable and scored, and the main screen shows only the 4 nearest-deadline leaf tasks across the whole tree (not one per folder). Keep this surface small; resist adding more visible items or reintroducing whole-folder views to the main screen.
+
+See README.md's "Gameplay Model" section for the exact mechanical rules (point formulas, rank multipliers, etc.); treat it as the source of truth for numbers, and this section as the source of truth for why they exist.
+
 Destructive changes are acceptable. Do not spend effort preserving backward compatibility or existing stored task data unless the user explicitly asks for it.
 
 When making UI edits for desktop, update both `desktopApp` and `desktopTui` so their behavior stays aligned unless the user explicitly asks for a platform-specific difference.
