@@ -33,6 +33,7 @@ private val HeaderColor = Color(0x61, 0xAF, 0xEF)
 private val HelpColor = Color(0x5C, 0x63, 0x70)
 private val ErrorColor = Color.Red
 private val AccentColor = Color(0xE5, 0xB5, 0x67)
+private val WarningColor = Color(0xE0, 0xA4, 0x58)
 
 internal sealed interface InputMode {
     data object Browsing : InputMode
@@ -202,16 +203,21 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     editorItems.forEachIndexed { index, row ->
                         val indent = "  ".repeat(row.depth)
                         val glyph = when {
-                            row.canExpand && row.item.isExpanded -> "▼"
+                            row.canExpand && row.item.isExpanded -> "▲"
                             row.canExpand -> "▶"
                             row.isLeafTask -> "•"
                             else -> "•"
                         }
-                        Text(
-                            "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
-                            textStyle = TextStyle.Unspecified,
-                            color = rarityColor(row.rarityToken),
-                        )
+                        Row {
+                            Text(
+                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
+                                textStyle = TextStyle.Unspecified,
+                                color = rarityColor(row.rarityToken),
+                            )
+                            if (row.showEmptyTaskFolderWarning) {
+                                Text("  ⚠ add tasks or remove folder", color = WarningColor)
+                            }
+                        }
                     }
                 }
             }

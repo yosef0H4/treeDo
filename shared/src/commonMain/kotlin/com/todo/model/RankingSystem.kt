@@ -24,40 +24,20 @@ object RankingSystem {
 
     fun basePointsByTask(items: List<TodoItem>): Map<String, Int> {
         val active = items.filter { !it.deleted }
-        val byParent = active.groupBy { it.parentId }
-        val result = mutableMapOf<String, Int>()
+        val leafTasks = TaskTree.actionableLeafTasks(active)
+        val result = leafTasks.associate { it.id to 0 }.toMutableMap()
+        if (active.none { it.id == DAY_ROOT_ID }) return result
 
-        fun scoringEntities(parentId: String): List<TodoItem> =
-            byParent[parentId].orEmpty().flatMap { child ->
-                val hasChildren = !byParent[child.id].isNullOrEmpty()
-                when {
-                    child.kind == NodeKind.FOLDER -> scoringEntities(child.id)
-                    child.id == DAY_ROOT_ID -> scoringEntities(child.id)
-                    child.kind == NodeKind.TASK && hasChildren -> listOf(child)
-                    child.kind == NodeKind.TASK -> listOf(child)
-                    else -> emptyList()
-                }
+        // Only actionable leaf tasks participate in the dynamic pool. A task with
+        // children is a task folder, not a scoring entity; folders are also
+        // organizational only. Effective rarity is already inherited by each leaf.
+        val totalWeight = leafTasks.sumOf { it.effectiveRarity.weight }
+        leafTasks.forEach { task ->
+            result[task.id] = if (totalWeight <= 0 || task.effectiveRarity.weight == 0) {
+                0
+            } else {
+                ((TASK_POINT_POOL * task.effectiveRarity.weight) / totalWeight).toInt()
             }
-
-        fun distribute(parentId: String, budget: Int) {
-            val entities = scoringEntities(parentId)
-            val totalWeight = entities.sumOf { it.effectiveRarity.weight }
-            entities.forEach { entity ->
-                val share = if (totalWeight <= 0 || entity.effectiveRarity.weight == 0) 0 else ((budget.toDouble() * entity.effectiveRarity.weight) / totalWeight).toInt()
-                val hasChildren = !byParent[entity.id].isNullOrEmpty()
-                if (entity.kind == NodeKind.TASK && hasChildren) {
-                    distribute(entity.id, share)
-                } else {
-                    result[entity.id] = (result[entity.id] ?: 0) + share
-                }
-            }
-        }
-
-        if (active.any { it.id == DAY_ROOT_ID }) {
-            distribute(DAY_ROOT_ID, TASK_POINT_POOL.toInt())
-        }
-        TaskTree.actionableLeafTasks(active).forEach {
-            if (result[it.id] == null) result[it.id] = 0
         }
         return result
     }

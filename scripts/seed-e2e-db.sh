@@ -39,6 +39,8 @@ INSERT INTO TodoItem VALUES
 ('task-child-2', 'task-child', 'Task2', '📌', 'TASK', 455, 455, $((NOW_MS + 7 * 60 * 60 * 1000)), 'EPIC', 'EPIC', 0, 0, $NOW_MS, $NOW_MS, NULL),
 ('task-late', 'day-root', 'Late', '📚', 'TASK', 480, 480, $((NOW_MS + 8 * 60 * 60 * 1000)), 'COMMON', 'COMMON', 0, 0, $NOW_MS, $NOW_MS, NULL),
 ('task-fourth', 'day-root', 'Fourth', '💪', 'TASK', 540, 540, $((NOW_MS + 9 * 60 * 60 * 1000)), 'UNCOMMON', 'UNCOMMON', 0, 0, $NOW_MS, $NOW_MS, NULL),
+('task-empty-parent', 'day-root', 'Empty task folder', '🧩', 'TASK', 390, 390, NULL, 'RARE', 'RARE', 1, 0, $NOW_MS, $NOW_MS, NULL),
+('task-empty-folder', 'task-empty-parent', 'Empty folder', '📁', 'FOLDER', NULL, 390, NULL, NULL, 'RARE', 1, 0, $NOW_MS, $NOW_MS, NULL),
 ('task-fifth', 'day-root', 'Fifth', '🚀', 'TASK', 600, 600, $((NOW_MS + 10 * 60 * 60 * 1000)), 'LEGEND', 'LEGEND', 0, 0, $NOW_MS, $NOW_MS, NULL);
 
 INSERT INTO SyncMeta(key, value) VALUES

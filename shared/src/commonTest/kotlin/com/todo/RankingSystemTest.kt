@@ -31,6 +31,53 @@ class RankingSystemTest {
     }
 
     @Test
+    fun taskFoldersAndFoldersDoNotReceivePoolPoints() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("parent", "Parent", time = 60, rarity = TaskRarity.RARE),
+                testFolder("empty-folder", "Empty folder", parentId = "parent", rarity = TaskRarity.RARE),
+            ),
+            now = 1,
+        )
+
+        val points = RankingSystem.basePointsByTask(items)
+
+        assertTrue(points.isEmpty())
+    }
+
+    @Test
+    fun onlyLeafTasksSharePoolWhenTaskFolderContainsTasks() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("parent", "Parent", time = 60, rarity = TaskRarity.RARE),
+                testFolder("folder", "Folder", parentId = "parent", rarity = TaskRarity.RARE),
+                testTask("leaf", "Leaf", parentId = "folder", time = 90, rarity = TaskRarity.RARE),
+            ),
+            now = 1,
+        )
+
+        val points = RankingSystem.basePointsByTask(items)
+
+        assertEquals(mapOf("leaf" to 2000), points)
+    }
+
+    private fun testFolder(id: String, title: String, parentId: String, rarity: TaskRarity): TodoItem = TodoItem(
+        id = id,
+        parentId = parentId,
+        title = title,
+        icon = "📁",
+        kind = NodeKind.FOLDER,
+        explicitScheduledTimeMinutes = null,
+        effectiveScheduledTimeMinutes = 60,
+        nextDueAt = null,
+        explicitRarity = rarity,
+        effectiveRarity = rarity,
+        isExpanded = true,
+        createdAt = 1,
+        updatedAt = 1,
+    )
+
+    @Test
     fun promotionCarriesOverflow() {
         val result = RankingSystem.applyOutcome(RankingProfile(rank = Rank.BRONZE, rankMmr = 11_000, updatedAt = 1), 2000, OutcomeType.SUCCESS)
         assertEquals(Rank.SILVER, result.rank)

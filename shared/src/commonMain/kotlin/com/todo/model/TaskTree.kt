@@ -112,6 +112,18 @@ object TaskTree {
             .sortedBy { it.nextDueAt ?: Long.MAX_VALUE }
     }
 
+    fun hasActionableLeafDescendant(items: List<TodoItem>, rootId: String): Boolean {
+        val active = items.filter { !it.deleted }
+        val children = active.groupBy { it.parentId }
+
+        fun containsLeaf(parentId: String): Boolean = children[parentId].orEmpty().any { child ->
+            val childHasChildren = !children[child.id].isNullOrEmpty()
+            (child.kind == NodeKind.TASK && !childHasChildren) || (childHasChildren && containsLeaf(child.id))
+        }
+
+        return containsLeaf(rootId)
+    }
+
     fun subtreeIds(items: List<TodoItem>, rootId: String): Set<String> {
         val children = items.filter { !it.deleted }.groupBy { it.parentId }
         val ids = mutableSetOf<String>()

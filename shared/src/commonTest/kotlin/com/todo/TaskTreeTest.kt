@@ -7,6 +7,7 @@ import com.todo.model.TodoItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class TaskTreeTest {
     @Test
@@ -52,6 +53,24 @@ class TaskTreeTest {
 
         assertEquals(listOf("Day"), rows.map { it.item.title })
         assertFalse(rows.single().item.isExpanded)
+    }
+
+    @Test
+    fun taskFolderReportsWhetherItContainsAnActionableTask() {
+        val emptyBranch = TaskTree.ensureDayRoot(
+            listOf(
+                testTask("parent", title = "Parent", rarity = TaskRarity.RARE),
+                testNode("folder", title = "Folder", parentId = "parent", rarity = TaskRarity.RARE),
+            ),
+            now = 1,
+        )
+        assertFalse(TaskTree.hasActionableLeafDescendant(emptyBranch, "parent"))
+
+        val populatedBranch = TaskTree.ensureDayRoot(
+            emptyBranch + testTask("leaf", title = "Leaf", parentId = "folder", rarity = TaskRarity.RARE),
+            now = 1,
+        )
+        assertTrue(TaskTree.hasActionableLeafDescendant(populatedBranch, "parent"))
     }
 }
 

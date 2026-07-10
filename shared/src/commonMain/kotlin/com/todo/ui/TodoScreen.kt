@@ -623,7 +623,10 @@ private fun RailEditorTree(
                         if (!row.isLeafTask) {
                             Text(if (row.item.kind == NodeKind.FOLDER) "Folder" else "Task", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
                         }
-                        if (row.canExpand) Text(if (row.item.isExpanded) "▾" else "▸", color = RailColors.dim, fontSize = 13.sp)
+                        if (row.showEmptyTaskFolderWarning) {
+                            Text("⚠ add tasks or remove folder", color = RailColors.warning, fontFamily = mono, fontSize = 10.sp)
+                        }
+                        if (row.canExpand) Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = 13.sp)
                     }
                 }
                 Row(

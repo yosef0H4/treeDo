@@ -41,6 +41,7 @@ data class EditorTaskUi(
     val depth: Int,
     val isLeafTask: Boolean,
     val canExpand: Boolean,
+    val showEmptyTaskFolderWarning: Boolean,
     val basePoints: Int,
     val rarityLabel: String,
     val rarityToken: String,
@@ -86,6 +87,9 @@ class TodoListViewModel(
                 depth = it.depth,
                 isLeafTask = it.isLeafTask,
                 canExpand = it.canExpand,
+                showEmptyTaskFolderWarning = it.item.kind == NodeKind.TASK &&
+                    it.canExpand &&
+                    !TaskTree.hasActionableLeafDescendant(items, it.item.id),
                 basePoints = points[it.item.id] ?: 0,
                 rarityLabel = RankingSystem.rarityLabel(it.item.effectiveRarity),
                 rarityToken = it.item.effectiveRarity.name,

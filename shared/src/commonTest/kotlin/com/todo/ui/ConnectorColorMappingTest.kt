@@ -46,6 +46,7 @@ private fun editorRow(id: String, depth: Int, rarity: TaskRarity): EditorTaskUi 
         depth = depth,
         isLeafTask = depth == 2,
         canExpand = depth < 2,
+        showEmptyTaskFolderWarning = false,
         basePoints = 0,
         rarityLabel = rarity.name,
         rarityToken = rarity.name,

@@ -19,6 +19,7 @@ object RailColors {
     val dim = Color(0xFF8B94A8)
     val faint = Color(0xFF5A6377)
     val green = Color(0xFF6FBF8B)
+    val warning = Color(0xFFE0A458)
     val danger = Color(0xFFD98880)
 }
 
