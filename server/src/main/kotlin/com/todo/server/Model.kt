@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 enum class TaskRarity { COMMON, UNCOMMON, RARE, EPIC, LEGEND, MYTHIC }
 
 @Serializable
-enum class NodeKind { TASK, FOLDER }
+enum class NodeKind { TASK, FOLDER, ROTATING_FOLDER }
 
 @Serializable
 enum class Rank { BRONZE, SILVER, GOLD, PLATINUM, DIAMOND, MASTER, GRAND_MASTER }
@@ -36,6 +36,12 @@ data class TodoItem(
     val nextDueAt: Long?,
     val explicitRarity: TaskRarity?,
     val effectiveRarity: TaskRarity,
+    val sortPosition: Long? = null,
+    val rotationCurrentChildId: String? = null,
+    val rotationCycleStartedAt: Long? = null,
+    val rotationAvailableAt: Long? = null,
+    val lastOutcomeAt: Long? = null,
+    val lastRotationCompletedAt: Long? = null,
     val isExpanded: Boolean = false,
     val deleted: Boolean = false,
     val createdAt: Long,

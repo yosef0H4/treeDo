@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,11 +66,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,7 +83,11 @@ import com.composables.icons.tabler.Tabler
 import com.composables.icons.tabler.outline.Crown
 import com.composables.icons.tabler.outline.Diamond
 import com.composables.icons.tabler.outline.Diamonds
+import com.composables.icons.tabler.outline.Check
+import com.composables.icons.tabler.outline.Folder
+import com.composables.icons.tabler.outline.Hierarchy
 import com.composables.icons.tabler.outline.Medal
+import com.composables.icons.tabler.outline.Repeat
 import com.composables.icons.tabler.outline.ShieldStar
 import com.composables.icons.tabler.outline.Sparkles
 import com.composables.icons.tabler.outline.Trophy
@@ -125,6 +135,8 @@ private data class EditorDialogState(
     val kind: NodeKind,
     val explicitMinutes: Int?,
     val explicitRarity: TaskRarity?,
+    val rotationChildren: List<com.todo.viewmodel.RotationChildUi> = emptyList(),
+    val selectedRotationChildId: String? = null,
 )
 
 private sealed class RailSheet {
@@ -159,6 +171,8 @@ fun TodoScreen(
     onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?) -> Unit,
     onUpdateItem: (TodoItem, String, NodeKind, String, Int?, TaskRarity?) -> Unit,
     onDeleteItem: (String) -> Unit,
+    onMoveItem: (String, Int) -> Unit,
+    onSetRotationChild: (String, String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
 ) {
@@ -182,7 +196,8 @@ fun TodoScreen(
                         onAddChild = { parentId ->
                             activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", DEFAULT_ICON, NodeKind.TASK, null, null))
                         },
-                        onEdit = { item ->
+                        onEdit = { row ->
+                            val item = row.item
                             activeSheet = RailSheet.Edit(
                                 EditorDialogState(
                                     parentId = item.parentId,
@@ -192,12 +207,15 @@ fun TodoScreen(
                                     kind = item.kind,
                                     explicitMinutes = item.explicitScheduledTimeMinutes,
                                     explicitRarity = item.explicitRarity,
+                                    rotationChildren = row.rotationChildOptions,
+                                    selectedRotationChildId = row.selectedRotationChildId,
                                 ),
                             )
                         },
                         serif = serif,
                         sans = sans,
                         mono = mono,
+                        onMoveItem = onMoveItem,
                     )
                 }
             }
@@ -213,9 +231,12 @@ fun TodoScreen(
                     item?.let { onDeleteItem(it.id) }
                     activeSheet = null
                 },
-                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity ->
+                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, rotationChildId ->
                     if (item == null) onAddItem(parentId ?: DAY_ROOT_ID, kind, title, icon, explicitMinutes, explicitRarity)
                     else onUpdateItem(item, title, kind, icon, explicitMinutes, explicitRarity)
+                    if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
+                        onSetRotationChild(item.id, rotationChildId)
+                    }
                     activeSheet = null
                 },
                 sans = sans,
@@ -514,7 +535,7 @@ internal fun parentIndexForConnector(rows: List<EditorTaskUi>, childIndex: Int):
  */
 internal fun activeEdgeChildIds(rows: List<EditorTaskUi>, dayRootPathIds: Set<String>): Set<String> {
     val parentById = rows.associate { it.item.id to it.item.parentId }
-    val paths = rows.filter { it.item.kind == NodeKind.TASK && it.canExpand }.map { it.activePathIds } +
+    val paths = rows.filter { it.item.kind != NodeKind.FOLDER && it.canExpand }.map { it.activePathIds } +
         listOf(dayRootPathIds)
     val result = mutableSetOf<String>()
     paths.forEach { path ->
@@ -579,7 +600,8 @@ private fun RailEditorTree(
     uiState: UiState,
     onToggleExpanded: (String) -> Unit,
     onAddChild: (String) -> Unit,
-    onEdit: (TodoItem) -> Unit,
+    onEdit: (EditorTaskUi) -> Unit,
+    onMoveItem: (String, Int) -> Unit,
     serif: FontFamily,
     sans: FontFamily,
     mono: FontFamily,
@@ -648,7 +670,7 @@ private fun RailEditorTree(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().elementScrim().padding(top = 12.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().elementScrim().alpha(if (row.isCompleted) 0.55f else 1f).padding(top = 12.dp, bottom = 12.dp),
             ) {
                 Row(
                     modifier = Modifier.weight(1f).then(toggleModifier),
@@ -669,7 +691,8 @@ private fun RailEditorTree(
                                 .background(RailColors.node),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(row.item.icon, fontSize = iconFontSize)
+                            if (row.isCompleted) Icon(Icons.Default.Check, "Completed", tint = RailColors.green, modifier = Modifier.size(20.dp))
+                            else Text(row.item.icon, fontSize = iconFontSize)
                         }
                     }
                 }
@@ -678,27 +701,64 @@ private fun RailEditorTree(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     horizontalAlignment = Alignment.Start,
                 ) {
-                    Text(
-                        row.item.title,
-                        color = RailColors.text,
-                        fontFamily = serif,
-                        fontSize = if (!row.isLeafTask) 22.sp else 18.sp,
-                        fontWeight = if (!row.isLeafTask) FontWeight.SemiBold else FontWeight.Normal,
-                        textAlign = TextAlign.Start,
-                    )
+                    val nodeTypeIcon = when {
+                        row.item.kind == NodeKind.ROTATING_FOLDER -> Tabler.Outline.Repeat
+                        row.item.kind == NodeKind.FOLDER -> Tabler.Outline.Folder
+                        row.item.kind == NodeKind.TASK && !row.isLeafTask -> Tabler.Outline.Hierarchy
+                        else -> Tabler.Outline.Check
+                    }
+                    val nodeTypeColor = when {
+                        row.item.kind == NodeKind.ROTATING_FOLDER -> RailColors.warning
+                        row.item.kind == NodeKind.FOLDER -> railRarityColor(TaskRarity.RARE)
+                        row.item.kind == NodeKind.TASK && !row.isLeafTask -> rc
+                        else -> RailColors.dim
+                    }
+                    val nodeTypeDescription = when (row.item.kind) {
+                        NodeKind.ROTATING_FOLDER -> "Rotating folder"
+                        NodeKind.FOLDER -> "Folder"
+                        NodeKind.TASK -> if (row.isLeafTask) "Task" else "Task folder"
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            row.item.title,
+                            color = if (row.rotationSlotIndex != null && !row.isCurrentRotationSlot) RailColors.dim else RailColors.text,
+                            fontFamily = serif,
+                            fontSize = if (!row.isLeafTask) 22.sp else 18.sp,
+                            fontWeight = if (!row.isLeafTask) FontWeight.SemiBold else FontWeight.Normal,
+                            textAlign = TextAlign.Start,
+                        )
+                        Icon(
+                            nodeTypeIcon,
+                            contentDescription = nodeTypeDescription,
+                            tint = nodeTypeColor,
+                            modifier = Modifier.size(14.dp).semantics { contentDescription = "Node type $nodeTypeDescription" },
+                        )
+                        row.rotationSlotIndex?.let { slot ->
+                            Text(
+                                "$slot",
+                                color = if (row.isCurrentRotationSlot) rc else RailColors.faint,
+                                fontFamily = mono,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (row.isCurrentRotationSlot) "Current rotation slot $slot" else "Rotation slot $slot"
+                                },
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (row.basePoints > 0) Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Text(RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes), color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
-                        if (!row.isLeafTask) {
-                            Text(if (row.item.kind == NodeKind.FOLDER) "Folder" else "Task", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
-                        }
+                        val displayTime = if (row.item.kind == NodeKind.ROTATING_FOLDER) {
+                            row.currentDescendantScheduledTimeMinutes ?: row.item.effectiveScheduledTimeMinutes
+                        } else row.item.effectiveScheduledTimeMinutes
+                        Text(RecurringTaskScheduler.formatEditorTime(displayTime), color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
                         // The day root is the task-folder for everything: it always shows the
                         // single most-urgent task across the whole tree, same as any other
                         // collapsed task-folder, sourced from the global resolution instead of
                         // a per-branch one since the root itself is a plain FOLDER node.
                         val descendantTitle = if (row.item.isDayRoot) uiState.currentTaskTitle else row.currentDescendantTitle
                         val descendantRarity = if (row.item.isDayRoot) uiState.currentTaskRarityLabel else row.currentDescendantRarityLabel
-                        if (!row.item.isExpanded && descendantTitle != null) {
+                        if ((!row.item.isExpanded || row.item.kind == NodeKind.ROTATING_FOLDER) && descendantTitle != null) {
                             Text(
                                 "· $descendantTitle · $descendantRarity",
                                 color = rc,
@@ -707,20 +767,37 @@ private fun RailEditorTree(
                             )
                         }
                         if (row.showEmptyTaskFolderWarning) {
-                            Text("⚠ add tasks or remove folder", color = RailColors.warning, fontFamily = mono, fontSize = 10.sp)
+                            Text(
+                                if (row.item.kind == NodeKind.ROTATING_FOLDER) "⚠ selected slot has no task" else "⚠ add tasks or remove folder",
+                                color = RailColors.warning,
+                                fontFamily = mono,
+                                fontSize = 10.sp,
+                            )
                         }
                         if (row.canExpand) Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = 13.sp)
                     }
                 }
                 Row(
-                    modifier = Modifier.width(96.dp),
+                    modifier = Modifier.width(192.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (row.rotationSlotIndex != null) {
+                        IconButton(
+                            onClick = { onMoveItem(row.item.id, -1) },
+                            enabled = row.canMoveUp,
+                            modifier = Modifier.size(48.dp),
+                        ) { Icon(Icons.Default.KeyboardArrowUp, "Move rotation slot ${row.item.title} up", tint = RailColors.dim) }
+                        IconButton(
+                            onClick = { onMoveItem(row.item.id, 1) },
+                            enabled = row.canMoveDown,
+                            modifier = Modifier.size(48.dp),
+                        ) { Icon(Icons.Default.KeyboardArrowDown, "Move rotation slot ${row.item.title} down", tint = RailColors.dim) }
+                    }
                     IconButton(onClick = { onAddChild(row.item.id) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(18.dp))
                     }
-                    IconButton(onClick = { onEdit(row.item) }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { onEdit(row) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(18.dp))
                     }
                 }
@@ -738,7 +815,7 @@ private fun RailEditSheet(
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)?,
     onDismiss: () -> Unit,
     onDelete: (TodoItem?) -> Unit,
-    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?) -> Unit,
+    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?, String?) -> Unit,
     sans: FontFamily,
     mono: FontFamily,
 ) {
@@ -750,6 +827,7 @@ private fun RailEditSheet(
     var minute by remember(state) { mutableIntStateOf(state.explicitMinutes?.rem(60) ?: 0) }
     var explicitMinutes by remember(state) { mutableStateOf(state.explicitMinutes) }
     var rarity by remember(state) { mutableStateOf(state.explicitRarity) }
+    var rotationChildId by remember(state) { mutableStateOf(state.selectedRotationChildId) }
     val isRoot = state.item?.id == DAY_ROOT_ID
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
@@ -783,6 +861,26 @@ private fun RailEditSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = kind == NodeKind.TASK, onClick = { if (!isRoot) kind = NodeKind.TASK }, label = { Text("Task") }, enabled = !isRoot, colors = railChipColors())
                 FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot, colors = railChipColors())
+                FilterChip(selected = kind == NodeKind.ROTATING_FOLDER, onClick = { if (!isRoot) kind = NodeKind.ROTATING_FOLDER }, label = { Text("Rotating") }, enabled = !isRoot, colors = railChipColors())
+            }
+            if (kind == NodeKind.ROTATING_FOLDER && state.item != null) {
+                Text("Current rotation", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+                if (state.rotationChildren.isEmpty()) {
+                    Text("⚠ Add a child before choosing the current task", color = RailColors.warning, fontFamily = mono, fontSize = 11.sp)
+                } else {
+                    state.rotationChildren.chunked(3).forEach { children ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            children.forEach { child ->
+                                FilterChip(
+                                    selected = rotationChildId == child.id,
+                                    onClick = { rotationChildId = child.id },
+                                    label = { Text(child.title) },
+                                    colors = railChipColors(),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             when (timeInputMode) {
                 TimeInputMode.NATIVE_PICKER -> {
@@ -859,6 +957,7 @@ private fun RailEditSheet(
                                 TimeInputMode.MANUAL_AM_PM -> if (hasTime) (hour * 60 + minute) else null
                             },
                             rarity,
+                            rotationChildId,
                         )
                     },
                     enabled = (title.isNotBlank() || isRoot) && icon.isNotBlank() && when (timeInputMode) {

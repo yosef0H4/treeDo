@@ -11,5 +11,7 @@ object AppHints {
         "Clearing a timeout removes the explicit override and falls back to the parent.",
         "The Day root always keeps a concrete timeout and rarity.",
         "Only actionable leaf tasks can succeed, skip, fail, or time out.",
+        "Rotating folders expose one ordered child at a time and ignore inactive children for scoring.",
+        "Move editor rows up or down to define rotation order.",
     )
 }

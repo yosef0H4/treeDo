@@ -99,7 +99,7 @@ capture_swipe_result() {
   # so the test proves it returns to the UI instead of merely being persisted.
   prepared=0
   for _ in $(seq 1 100); do
-    if sqlite3 "$DB_PATH" "UPDATE TodoItem SET nextDueAt = nextDueAt + 259200000 WHERE id = 'task-child-2'; UPDATE TodoItem SET nextDueAt = nextDueAt + 345600000 WHERE id IN ('task-late', 'task-fourth', 'task-fifth');" 2>/dev/null; then
+    if sqlite3 "$DB_PATH" "UPDATE TodoItem SET nextDueAt = nextDueAt + 259200000 WHERE id = 'task-child-2'; UPDATE TodoItem SET nextDueAt = nextDueAt + 345600000 WHERE id IN ('task-late', 'task-fourth', 'task-fifth', 'rotation-legs', 'rotation-arms', 'type-demo-task');" 2>/dev/null; then
       prepared=1
       break
     fi

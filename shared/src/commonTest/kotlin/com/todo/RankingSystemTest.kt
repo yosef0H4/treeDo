@@ -11,9 +11,51 @@ import com.todo.model.TodoItem
 import com.todo.model.TaskTree
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RankingSystemTest {
+    @Test
+    fun inactiveRotationSlotsReceiveNoPoints() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            testTask("rotation").copy(kind = NodeKind.ROTATING_FOLDER, nextDueAt = null, rotationCurrentChildId = "active"),
+            testTask("active", parentId = "rotation", rarity = TaskRarity.EPIC),
+            testTask("inactive", parentId = "rotation", rarity = TaskRarity.MYTHIC),
+        ), now = 1)
+
+        val points = RankingSystem.basePointsByTask(items, now = 1)
+
+        assertEquals(2000, points["active"])
+        assertFalse("inactive" in points)
+    }
+
+    @Test
+    fun unavailableRotationReceivesNoPointsUntilAvailable() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            testTask("rotation").copy(
+                kind = NodeKind.ROTATING_FOLDER,
+                nextDueAt = null,
+                rotationCurrentChildId = "active",
+                rotationAvailableAt = 1_000,
+            ),
+            testTask("active", parentId = "rotation", rarity = TaskRarity.EPIC),
+        ), now = 1)
+
+        assertFalse("active" in RankingSystem.basePointsByTask(items, now = 999))
+        assertEquals(2000, RankingSystem.basePointsByTask(items, now = 1_000)["active"])
+    }
+
+    @Test
+    fun selectedCommonRotationTaskRemainsZeroPointReminder() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            testTask("rotation").copy(kind = NodeKind.ROTATING_FOLDER, nextDueAt = null, rotationCurrentChildId = "common"),
+            testTask("common", parentId = "rotation", rarity = TaskRarity.COMMON),
+            testTask("inactive-legend", parentId = "rotation", rarity = TaskRarity.LEGEND),
+        ), now = 1)
+
+        assertEquals(0, RankingSystem.basePointsByTask(items, now = 1)["common"])
+        assertFalse("inactive-legend" in RankingSystem.basePointsByTask(items, now = 1))
+    }
     @Test
     fun splitsPoolByRarityWeight() {
         val items = TaskTree.ensureDayRoot(

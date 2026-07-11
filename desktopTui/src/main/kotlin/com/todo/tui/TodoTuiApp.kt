@@ -26,6 +26,7 @@ import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
+import com.todo.viewmodel.RotationChildUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -45,6 +46,8 @@ internal sealed interface InputMode {
         val timeout: String,
         val hasTimeout: Boolean,
         val rarity: TaskRarity?,
+        val rotationChildren: List<RotationChildUi> = emptyList(),
+        val rotationChildId: String? = null,
         val selectedField: EditorField = EditorField.Title,
         val fieldEditing: Boolean = false,
     ) : InputMode
@@ -59,7 +62,7 @@ internal sealed interface InputMode {
     ) : InputMode
 }
 
-internal enum class EditorField { Title, Kind, Timeout, Rarity, Save, Delete }
+internal enum class EditorField { Title, Kind, Rotation, Timeout, Rarity, Save, Delete }
 internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
@@ -121,11 +124,14 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             onDelete = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.deleteItem(it.id) } },
             onToggleExpand = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.toggleExpanded(it.id) } },
             onSync = viewModel::sync,
-            onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity ->
+            onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity, rotationChildId ->
                 val explicitTime = if (hasTimeout) parseTimeout(timeout)?.let { (h, m) -> h * 60 + m } else null
                 if (hasTimeout && explicitTime == null) return@onTodoKeyEvent
                 if (item == null) viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, DEFAULT_ICON, explicitTime, rarity)
                 else viewModel.updateItem(item, title, kind, item.icon, explicitTime, rarity)
+                if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
+                    viewModel.setRotationChild(item.id, rotationChildId)
+                }
                 mode = InputMode.Browsing
             },
             onOpenSettings = { mode = InputMode.EditingSettings(uiState.settings.rankTargetMmr.toString()) },
@@ -160,7 +166,16 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         timeout = row.explicitScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: "7:00am",
                         hasTimeout = row.id == DAY_ROOT_ID || row.explicitScheduledTimeMinutes != null,
                         rarity = row.explicitRarity,
+                        rotationChildren = editorItems.getOrNull(selectedIndex)?.rotationChildOptions.orEmpty(),
+                        rotationChildId = editorItems.getOrNull(selectedIndex)?.selectedRotationChildId,
                     )
+                }
+            },
+            onMoveItem = { delta ->
+                editorItems.getOrNull(selectedIndex)?.let { row ->
+                    if ((delta < 0 && row.canMoveUp) || (delta > 0 && row.canMoveDown)) {
+                        viewModel.moveItem(row.item.id, delta)
+                    }
                 }
             },
         ),
@@ -210,15 +225,26 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         }
                         val descendantTitle = if (row.item.isDayRoot) uiState.currentTaskTitle else row.currentDescendantTitle
                         val descendantRarity = if (row.item.isDayRoot) uiState.currentTaskRarityLabel else row.currentDescendantRarityLabel
-                        val annotation = if (!row.item.isExpanded && descendantTitle != null) " · $descendantTitle · $descendantRarity" else ""
+                        val annotation = if ((!row.item.isExpanded || row.item.kind == NodeKind.ROTATING_FOLDER) && descendantTitle != null) " · $descendantTitle · $descendantRarity" else ""
+                        val rotationSlot = row.rotationSlotIndex?.let { slot -> " [$slot]" } ?: ""
+                        val nodeType = when {
+                            row.item.kind == NodeKind.ROTATING_FOLDER -> "R"
+                            row.item.kind == NodeKind.FOLDER -> "F"
+                            row.item.kind == NodeKind.TASK && !row.isLeafTask -> "TF"
+                            else -> "T"
+                        }
+                        val completed = if (row.isCompleted) "✓ " else ""
                         Row {
                             Text(
-                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph ${row.item.title}$annotation  ${RecurringTaskScheduler.formatEditorTime(row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
+                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph $completed${row.item.title} [$nodeType]$rotationSlot$annotation  ${RecurringTaskScheduler.formatEditorTime(if (row.item.kind == NodeKind.ROTATING_FOLDER) row.currentDescendantScheduledTimeMinutes ?: row.item.effectiveScheduledTimeMinutes else row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
                                 textStyle = TextStyle.Unspecified,
-                                color = rarityColor(row.rarityToken),
+                                color = if (row.isCompleted) HelpColor else rarityColor(row.rarityToken),
                             )
                             if (row.showEmptyTaskFolderWarning) {
-                                Text("  ⚠ add tasks or remove folder", color = WarningColor)
+                                Text(
+                                    if (row.item.kind == NodeKind.ROTATING_FOLDER) "  ⚠ selected slot has no task" else "  ⚠ add tasks or remove folder",
+                                    color = WarningColor,
+                                )
                             }
                         }
                     }
@@ -250,7 +276,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             )
             InputMode.Browsing -> Text(
                 if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync  q quit"
-                else "↑/k ↓/j move  Enter edit  a add child  x expand  e switch  g settings  s sync  q quit",
+                else "↑/k ↓/j select  [/ ] reorder rotation slot  Enter edit  a add child  x expand  e switch  g settings  s sync  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )
@@ -265,6 +291,14 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
     Text(if (editing.item == null) "Add item" else "Edit item", textStyle = TextStyle.Bold, color = HeaderColor)
     Text("title: ${editing.title}", textStyle = if (editing.selectedField == EditorField.Title) TextStyle.Invert else TextStyle.Unspecified)
     Text("kind: ${editing.kind.name.lowercase()}", textStyle = if (editing.selectedField == EditorField.Kind) TextStyle.Invert else TextStyle.Unspecified)
+    if (editing.kind == NodeKind.ROTATING_FOLDER) {
+        val selected = editing.rotationChildren.firstOrNull { it.id == editing.rotationChildId }?.title
+        Text(
+            "current rotation: ${selected ?: if (editing.rotationChildren.isEmpty()) "⚠ add a child first" else "none"}",
+            textStyle = if (editing.selectedField == EditorField.Rotation) TextStyle.Invert else TextStyle.Unspecified,
+            color = if (editing.rotationChildren.isEmpty()) WarningColor else Color.Unspecified,
+        )
+    }
     Text("timeout: ${if (editing.hasTimeout) editing.timeout else "none"}", textStyle = if (editing.selectedField == EditorField.Timeout) TextStyle.Invert else TextStyle.Unspecified)
     Row {
         Text("rarity: ", textStyle = if (editing.selectedField == EditorField.Rarity) TextStyle.Invert else TextStyle.Unspecified)

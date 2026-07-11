@@ -255,6 +255,9 @@ The seeded scenario is designed to verify the current editor rules visually:
 - Each task has a rarity: `Common`, `Uncommon`, `Rare`, `Epic`, `Legend`, `Mythic`.
 - Task points are split dynamically from a shared pool of `2000` based on active task rarity weights.
 - Normal folders never take points directly; task-folders split their budget across descendant actionable leaf tasks.
+- Rotating folders expose one user-ordered child slot at a time; inactive slots do not consume points or time out.
+- Success, skip, or timeout resolves the current occurrence. A rotating slot advances after its required task-folder leaves resolve.
+- Completed rows are shown in the editor until their next due day; folders never receive a separate score.
 - The rank target MMR defaults to `12000` and can be changed in settings.
 
 ## Debugging

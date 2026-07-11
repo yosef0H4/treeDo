@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,8 +48,18 @@ data class EditorTaskUi(
     val rarityToken: String,
     val currentDescendantTitle: String? = null,
     val currentDescendantRarityLabel: String? = null,
+    val currentDescendantScheduledTimeMinutes: Int? = null,
     val activePathIds: Set<String> = emptySet(),
+    val isCompleted: Boolean = false,
+    val selectedRotationChildId: String? = null,
+    val rotationChildOptions: List<RotationChildUi> = emptyList(),
+    val canMoveUp: Boolean = false,
+    val canMoveDown: Boolean = false,
+    val rotationSlotIndex: Int? = null,
+    val isCurrentRotationSlot: Boolean = false,
 )
+
+data class RotationChildUi(val id: String, val title: String)
 
 data class UiState(
     val mainItems: List<MainTaskUi> = emptyList(),
@@ -70,13 +81,14 @@ class TodoListViewModel(
     private val mode = MutableStateFlow(ScreenMode.MAIN)
     private val profile = MutableStateFlow(RankingProfile())
     private val settings = MutableStateFlow(AppSettings())
+    private val clock = MutableStateFlow(Clock.System.now().toEpochMilliseconds())
     private val mutationMutex = Mutex()
     private val advancingItemIds = mutableSetOf<String>()
 
-    val uiState: StateFlow<UiState> = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
-        val now = Clock.System.now().toEpochMilliseconds()
-        val points = RankingSystem.basePointsByTask(items)
-        val representativeLeaves = TaskTree.currentRepresentativeLeaves(items)
+    val uiState: StateFlow<UiState> = combine(repo.observeItems(), mode, profile, settings, clock) { items, mode, profile, settings, now ->
+        val points = RankingSystem.basePointsByTask(items, now)
+        val tree = TaskTree.resolve(items)
+        val representativeLeaves = tree.representativeLeaves(now)
         val mainItems = representativeLeaves
             .take(4)
             .map {
@@ -89,11 +101,16 @@ class TodoListViewModel(
                 )
             }
         val editorRows = TaskTree.visibleEditorRows(items).map {
-            val representativePath = if (it.item.kind == NodeKind.TASK && it.canExpand) {
-                TaskTree.currentRepresentativePath(items, it.item.id)
+            val representativePath = if ((it.item.kind == NodeKind.TASK || it.item.kind == NodeKind.ROTATING_FOLDER) && it.canExpand) {
+                tree.representativePath(it.item, now)
             } else {
                 null
             }
+            val rotatingParent = it.item.parentId?.let(tree.byId::get)?.takeIf { parent -> parent.kind == NodeKind.ROTATING_FOLDER }
+            val siblings = rotatingParent?.let(tree::rotationChildren).orEmpty()
+            val siblingIndex = siblings.indexOfFirst { sibling -> sibling.id == it.item.id }
+            val currentRotationChildId = rotatingParent?.let(tree::selectedChild)?.id
+            val displayRarity = if (it.item.kind == NodeKind.ROTATING_FOLDER) tree.scoringRarity(it.item, now) else it.item.effectiveRarity
             EditorTaskUi(
                 item = it.item,
                 depth = it.depth,
@@ -103,11 +120,19 @@ class TodoListViewModel(
                     it.canExpand &&
                     !TaskTree.hasActionableLeafDescendant(items, it.item.id),
                 basePoints = points[it.item.id] ?: 0,
-                rarityLabel = RankingSystem.rarityLabel(it.item.effectiveRarity),
-                rarityToken = it.item.effectiveRarity.name,
+                rarityLabel = RankingSystem.rarityLabel(displayRarity),
+                rarityToken = displayRarity.name,
                 currentDescendantTitle = representativePath?.leaf?.title,
                 currentDescendantRarityLabel = representativePath?.leaf?.let { leaf -> RankingSystem.rarityLabel(leaf.effectiveRarity) },
+                currentDescendantScheduledTimeMinutes = representativePath?.leaf?.effectiveScheduledTimeMinutes,
                 activePathIds = representativePath?.pathIds ?: emptySet(),
+                isCompleted = tree.isResolved(it.item, now),
+                selectedRotationChildId = if (it.item.kind == NodeKind.ROTATING_FOLDER) tree.selectedChild(it.item)?.id else null,
+                rotationChildOptions = if (it.item.kind == NodeKind.ROTATING_FOLDER) tree.rotationChildren(it.item).map { child -> RotationChildUi(child.id, child.title) } else emptyList(),
+                canMoveUp = rotatingParent != null && siblingIndex > 0,
+                canMoveDown = rotatingParent != null && siblingIndex >= 0 && siblingIndex < siblings.lastIndex,
+                rotationSlotIndex = if (rotatingParent != null && siblingIndex >= 0) siblingIndex + 1 else null,
+                isCurrentRotationSlot = currentRotationChildId == it.item.id,
             )
         }
         val currentTask = representativeLeaves.firstOrNull()
@@ -132,6 +157,13 @@ class TodoListViewModel(
         loadProfile()
         loadSettings()
         refreshOverdueTasks()
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000)
+                clock.value = Clock.System.now().toEpochMilliseconds()
+                refreshOverdueTasks()
+            }
+        }
     }
 
     fun setMode(screenMode: ScreenMode) {
@@ -146,6 +178,13 @@ class TodoListViewModel(
             val parent = current.firstOrNull { it.id == parentId } ?: return@launch
             val resolvedTime = explicitScheduledTimeMinutes ?: parent.effectiveScheduledTimeMinutes
             val resolvedRarity = explicitRarity ?: parent.effectiveRarity
+            val nextPosition = if (parent.kind == NodeKind.ROTATING_FOLDER) {
+                current.filter { it.parentId == parentId && !it.deleted }
+                    .mapNotNull { it.sortPosition }.maxOrNull()?.plus(1)
+                    ?: current.count { it.parentId == parentId && !it.deleted }.toLong()
+            } else {
+                null
+            }
             repo.upsert(
                 TodoItem(
                     id = uuid4().toString(),
@@ -161,6 +200,7 @@ class TodoListViewModel(
                     isExpanded = false,
                     createdAt = now,
                     updatedAt = now,
+                    sortPosition = nextPosition,
                 )
             )
             if (parentId == DAY_ROOT_ID) toggleExpanded(parentId, true)
@@ -191,6 +231,43 @@ class TodoListViewModel(
         }
     }
 
+    fun setRotationChild(rotatorId: String, childId: String) {
+        viewModelScope.launch {
+            mutationMutex.withLock {
+                val now = Clock.System.now().toEpochMilliseconds()
+                val items = repo.getAllItems()
+                val tree = TaskTree.resolve(items)
+                val rotator = tree.byId[rotatorId] ?: return@withLock
+                if (rotator.kind != NodeKind.ROTATING_FOLDER || tree.children(rotatorId).none { it.id == childId }) return@withLock
+                repo.upsert(rotator.copy(rotationCurrentChildId = childId, rotationCycleStartedAt = now, rotationAvailableAt = null, updatedAt = now))
+            }
+        }
+    }
+
+    fun moveItem(itemId: String, delta: Int) {
+        if (delta == 0) return
+        viewModelScope.launch {
+            mutationMutex.withLock {
+                val now = Clock.System.now().toEpochMilliseconds()
+                val tree = TaskTree.resolve(repo.getAllItems())
+                val item = tree.byId[itemId] ?: return@withLock
+                val parent = item.parentId?.let(tree.byId::get) ?: return@withLock
+                if (parent.kind != NodeKind.ROTATING_FOLDER) return@withLock
+                val siblings = tree.rotationChildren(parent)
+                val from = siblings.indexOfFirst { it.id == itemId }
+                val to = (from + if (delta < 0) -1 else 1).coerceIn(0, siblings.lastIndex)
+                if (from < 0 || from == to) return@withLock
+                // Normalize positions while swapping so legacy null positions become stable.
+                val reordered = siblings.mapIndexed { index, sibling ->
+                    val position = when (index) { from -> to.toLong(); to -> from.toLong(); else -> index.toLong() }
+                    sibling.copy(sortPosition = position, updatedAt = now)
+                }
+                val reorderedById = reordered.associateBy { it.id }
+                repo.replaceAll(tree.activeItems.map { reorderedById[it.id] ?: it })
+            }
+        }
+    }
+
     fun markSuccess(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.SUCCESS)
 
     fun markSkip(item: TodoItem) = advanceItem(item, RankingSystem.OutcomeType.MANUAL_SKIP)
@@ -203,6 +280,8 @@ class TodoListViewModel(
                 mutationMutex.withLock {
                     val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
                     val current = currentItems.firstOrNull { it.id == item.id } ?: return@withLock
+                    // Reject a stale gesture/message for an occurrence that already advanced.
+                    if (current.nextDueAt != item.nextDueAt || current.lastOutcomeAt != item.lastOutcomeAt) return@withLock
                     val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
                     val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.value.rankTargetMmr).copy(updatedAt = now)
                     repo.setProfile(updatedProfile)
@@ -210,7 +289,10 @@ class TodoListViewModel(
                     val nextDue = current.nextDueAt?.let {
                         RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
                     } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now)
-                    repo.upsert(current.copy(nextDueAt = nextDue, updatedAt = now))
+                    val withOutcome = currentItems.map {
+                        if (it.id == current.id) current.copy(nextDueAt = nextDue, lastOutcomeAt = now, updatedAt = now) else it
+                    }
+                    repo.replaceAll(TaskTree.recompute(TaskTree.advanceResolvedRotators(withOutcome, current.id, now), now))
                 }
             } finally {
                 synchronized(advancingItemIds) { advancingItemIds.remove(item.id) }
@@ -221,7 +303,21 @@ class TodoListViewModel(
     fun deleteItem(id: String) {
         if (id == DAY_ROOT_ID) return
         viewModelScope.launch {
-            repo.softDeleteSubtree(id, Clock.System.now().toEpochMilliseconds())
+            val now = Clock.System.now().toEpochMilliseconds()
+            val tree = TaskTree.resolve(repo.getAllItems())
+            val removed = tree.byId[id]
+            val parent = removed?.parentId?.let(tree.byId::get)
+            val siblings = if (parent?.kind == NodeKind.ROTATING_FOLDER) {
+                tree.rotationChildren(parent)
+            } else {
+                removed?.parentId?.let { tree.childrenByParent[it].orEmpty() }.orEmpty()
+            }
+            val removedIndex = siblings.indexOfFirst { it.id == id }
+            val successor = if (siblings.size > 1 && removedIndex >= 0) siblings[(removedIndex + 1) % siblings.size].takeUnless { it.id == id } else null
+            repo.softDeleteSubtree(id, now)
+            if (parent?.kind == NodeKind.ROTATING_FOLDER && parent.rotationCurrentChildId == id) {
+                repo.upsert(parent.copy(rotationCurrentChildId = successor?.id, rotationCycleStartedAt = now, updatedAt = now))
+            }
         }
     }
 
@@ -230,8 +326,9 @@ class TodoListViewModel(
             val now = Clock.System.now().toEpochMilliseconds()
             val currentItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
             var currentProfile = repo.getProfile()
-            val basePoints = RankingSystem.basePointsByTask(currentItems)
-            TaskTree.currentRepresentativeLeaves(currentItems).forEach { item ->
+            val basePoints = RankingSystem.basePointsByTask(currentItems, now)
+            var mutationItems = currentItems
+            TaskTree.resolve(currentItems).timeoutEligibleLeaves(now).forEach { item ->
                 if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
                     currentProfile = RankingSystem.applyOutcome(
                         currentProfile,
@@ -239,10 +336,13 @@ class TodoListViewModel(
                         RankingSystem.OutcomeType.TIMEOUT_FAIL,
                         settings.value.rankTargetMmr,
                     ).copy(updatedAt = now)
-                    repo.setProfile(currentProfile)
-                    repo.upsert(item.copy(nextDueAt = RecurringTaskScheduler.nextDueAt(item.effectiveScheduledTimeMinutes, now), updatedAt = now))
+                    val updated = item.copy(nextDueAt = RecurringTaskScheduler.nextDueAt(item.effectiveScheduledTimeMinutes, now), lastOutcomeAt = now, updatedAt = now)
+                    mutationItems = mutationItems.map { if (it.id == updated.id) updated else it }
+                    mutationItems = TaskTree.advanceResolvedRotators(mutationItems, updated.id, now)
                 }
             }
+            repo.setProfile(currentProfile)
+            repo.replaceAll(TaskTree.recompute(mutationItems, now))
             profile.value = currentProfile
         }
     }

@@ -11,6 +11,169 @@ import kotlin.test.assertTrue
 
 class TaskTreeTest {
     @Test
+    fun rotatingFolderExposesOnlySelectedImmediateChild() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", "second"),
+            testTask("first", parentId = "rotation", dueAt = 100).copy(sortPosition = 0),
+            testTask("second", parentId = "rotation", dueAt = 5_000).copy(sortPosition = 1),
+        ), now = 1)
+
+        assertEquals(listOf("second"), TaskTree.resolve(items).representativeLeaves(1).map { it.id })
+        assertEquals(setOf("rotation", "second"), TaskTree.currentRepresentativePath(items, "rotation")?.pathIds)
+    }
+
+    @Test
+    fun selectedPlainFolderUsesEarliestTimelineLeafInsteadOfPersistedPosition() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", "slot"),
+            testNode("slot", parentId = "rotation"),
+            testTask("later", parentId = "slot", time = 60, dueAt = 1).copy(sortPosition = 1),
+            testTask("first", parentId = "slot", time = 120, dueAt = 9_000).copy(sortPosition = 0),
+        ), now = 1)
+
+        assertEquals(listOf("later"), TaskTree.resolve(items).requiredLeaves(items.first { it.id == "rotation" }, 1).map { it.id })
+        assertEquals(listOf("later"), TaskTree.resolve(items).representativeLeaves(1).map { it.id })
+    }
+
+    @Test
+    fun rotationFallbackUsesSlotPositionWhileOrdinaryRowsIgnoreIt() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", null),
+            testTask("later-slot", parentId = "rotation", dueAt = 1).copy(sortPosition = 1),
+            testTask("first-slot", parentId = "rotation", dueAt = 9_000).copy(sortPosition = 0),
+            testTask("later-normal", time = 60, dueAt = 1).copy(sortPosition = 0),
+            testTask("first-normal", time = 120, dueAt = 9_000).copy(sortPosition = 1),
+        ), now = 1)
+        val tree = TaskTree.resolve(items)
+
+        assertEquals("first-slot", tree.selectedChild(tree.byId.getValue("rotation"))?.id)
+        assertEquals(
+            listOf("later-normal", "first-normal"),
+            TaskTree.visibleEditorRows(items)
+                .filter { it.item.parentId == com.todo.model.DAY_ROOT_ID && it.item.kind == NodeKind.TASK }
+                .map { it.item.id },
+        )
+    }
+
+    @Test
+    fun selectedTaskFolderRequiresWholeUnitButSurfacesMostUrgentLeaf() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", "workout").copy(rotationCycleStartedAt = 10),
+            testTask("workout", parentId = "rotation"),
+            testTask("legs", parentId = "workout", dueAt = 500).copy(lastOutcomeAt = 11),
+            testTask("arms", parentId = "workout", dueAt = 100),
+        ), now = 1)
+        val tree = TaskTree.resolve(items)
+        val rotation = tree.byId.getValue("rotation")
+
+        assertEquals(setOf("legs", "arms"), tree.requiredLeaves(rotation, 1).map { it.id }.toSet())
+        assertEquals("arms", tree.representativePath(rotation, 1)?.leaf?.id)
+        assertFalse(tree.isResolved(rotation, 1))
+        val completed = items.map { if (it.id == "arms") it.copy(lastOutcomeAt = 12) else it }
+        assertTrue(TaskTree.resolve(completed).isResolved(completed.first { it.id == "rotation" }, 1))
+    }
+
+    @Test
+    fun nestedRotatorsProjectOnlyNestedSelection() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("outer", "inner"), rotating("inner", "b", parentId = "outer"),
+            testTask("a", parentId = "inner").copy(sortPosition = 0),
+            testTask("b", parentId = "inner").copy(sortPosition = 1),
+            testTask("inactive", parentId = "outer"),
+        ), now = 1)
+
+        assertEquals(listOf("b"), TaskTree.resolve(items).representativeLeaves(1).map { it.id })
+    }
+
+    @Test
+    fun completedUnavailableNestedRotatorCompletesOuterUnit() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("outer", "inner").copy(rotationCycleStartedAt = 10),
+            rotating("inner", "b", parentId = "outer").copy(
+                rotationAvailableAt = 1_000,
+                lastRotationCompletedAt = 20,
+            ),
+            testTask("a", parentId = "inner"),
+            testTask("b", parentId = "inner"),
+        ), now = 1)
+        val tree = TaskTree.resolve(items)
+
+        assertTrue(tree.isResolved(tree.byId.getValue("inner"), 100))
+        assertTrue(tree.isResolved(tree.byId.getValue("outer"), 100))
+    }
+
+    @Test
+    fun unavailableRotatorStillShowsTomorrowSelectionButHasNoRequiredLeaves() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", "tomorrow").copy(rotationAvailableAt = 1_000, lastRotationCompletedAt = 50),
+            testTask("tomorrow", parentId = "rotation", dueAt = 1_000),
+        ), now = 1)
+        val tree = TaskTree.resolve(items)
+        val rotation = tree.byId.getValue("rotation")
+
+        assertEquals(emptyList(), tree.requiredLeaves(rotation, 100))
+        assertEquals(listOf("tomorrow"), tree.representativeLeaves(100).map { it.id })
+        assertTrue(tree.isResolved(rotation, 100))
+        assertFalse(tree.isResolved(rotation, 1_001))
+    }
+
+    @Test
+    fun selectedEmptyBranchDoesNotSilentlyAdvanceToPopulatedSibling() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", "empty"),
+            testNode("empty", parentId = "rotation").copy(sortPosition = 0),
+            testTask("populated", parentId = "rotation").copy(sortPosition = 1),
+        ), now = 1)
+        val tree = TaskTree.resolve(items)
+        val rotation = tree.byId.getValue("rotation")
+
+        assertTrue(tree.requiredLeaves(rotation, 1).isEmpty())
+        assertTrue(tree.representativeLeaves(1).isEmpty())
+        assertFalse(tree.isResolved(rotation, 1))
+    }
+
+    @Test
+    fun taskFolderCompletionRequiresEveryLeafOutcomeAfterCycleStart() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            rotating("rotation", "workout").copy(rotationCycleStartedAt = 100),
+            testTask("workout", parentId = "rotation"),
+            testTask("old", parentId = "workout").copy(lastOutcomeAt = 99),
+            testTask("new", parentId = "workout").copy(lastOutcomeAt = 101),
+        ), now = 1)
+        val tree = TaskTree.resolve(items)
+
+        assertFalse(tree.isResolved(tree.byId.getValue("rotation"), 1))
+        val resolved = items.map { if (it.id == "old") it.copy(lastOutcomeAt = 102) else it }
+        assertTrue(TaskTree.resolve(resolved).isResolved(resolved.first { it.id == "rotation" }, 1))
+    }
+
+    @Test
+    fun malformedParentCycleIsGuarded() {
+        val a = testNode("a", parentId = "b")
+        val b = testNode("b", parentId = "a")
+        val tree = TaskTree.resolve(listOf(a, b))
+
+        assertTrue(tree.requiredLeaves(a, 1).isEmpty())
+        assertEquals(null, tree.representativePath(a, 1))
+    }
+
+    @Test
+    fun deepTreeResolvesWithoutRepeatedRepositoryTraversal() {
+        val depth = 200
+        val nodes = buildList {
+            add(rotating("rotation", "folder-0"))
+            repeat(depth) { index ->
+                add(testNode("folder-$index", parentId = if (index == 0) "rotation" else "folder-${index - 1}").copy(sortPosition = 0))
+            }
+            add(testTask("leaf", parentId = "folder-${depth - 1}"))
+        }
+        val items = TaskTree.ensureDayRoot(nodes, now = 1)
+        val tree = TaskTree.resolve(items)
+
+        assertEquals("leaf", tree.representativeLeaves(1).single().id)
+        assertEquals(depth + 2, tree.representativePath(tree.byId.getValue("rotation"), 1)?.pathIds?.size)
+    }
+    @Test
     fun editorRowsStayBottomUpWhileSiblingsSortByTime() {
         val items = TaskTree.ensureDayRoot(
             listOf(
@@ -204,6 +367,13 @@ class TaskTreeTest {
         assertEquals(null, TaskTree.currentRepresentativePath(withEmptyFolder, "solo-parent"))
     }
 }
+
+private fun rotating(id: String, selected: String?, parentId: String = com.todo.model.DAY_ROOT_ID) = TodoItem(
+    id = id, parentId = parentId, title = id, icon = "🔄", kind = NodeKind.ROTATING_FOLDER,
+    explicitScheduledTimeMinutes = 60, effectiveScheduledTimeMinutes = 60, nextDueAt = null,
+    explicitRarity = TaskRarity.RARE, effectiveRarity = TaskRarity.RARE,
+    rotationCurrentChildId = selected, rotationCycleStartedAt = 1, createdAt = 1, updatedAt = 1,
+)
 
 private fun testNode(
     id: String,

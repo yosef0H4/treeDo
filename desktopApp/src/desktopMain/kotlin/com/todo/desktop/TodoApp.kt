@@ -36,6 +36,8 @@ fun TodoApp(viewModel: TodoListViewModel, initialMode: ScreenMode? = null) {
         onAddItem = viewModel::addItem,
         onUpdateItem = viewModel::updateItem,
         onDeleteItem = viewModel::deleteItem,
+        onMoveItem = viewModel::moveItem,
+        onSetRotationChild = viewModel::setRotationChild,
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
     )
 }

@@ -5,6 +5,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.todo.db.TodoDatabase
 import com.todo.model.Rank
 import com.todo.model.AppSettings
+import com.todo.model.NodeKind
 import com.todo.model.RankingProfile
 import com.todo.model.TaskRarity
 import com.todo.repository.TodoRepository
@@ -30,5 +31,24 @@ class RepositoryTest {
         assertEquals(Rank.GOLD, repo.getProfile().rank)
         assertEquals(3456, repo.getProfile().rankMmr)
         assertEquals(9000, repo.getSettings().rankTargetMmr)
+    }
+
+    @Test
+    fun roundTripsRotatingFolderState() = runTest {
+        val repo = repo()
+        val rotating = testTask(id = "rotation", title = "Workout", time = 300, dueAt = 2_000)
+            .copy(
+                kind = NodeKind.ROTATING_FOLDER,
+                sortPosition = 3,
+                rotationCurrentChildId = "leg-day",
+                rotationCycleStartedAt = 1_000,
+                rotationAvailableAt = 2_000,
+                lastOutcomeAt = 1_500,
+                lastRotationCompletedAt = 1_600,
+            )
+
+        repo.replaceAll(listOf(rotating))
+
+        assertEquals(rotating, repo.getById(rotating.id))
     }
 }

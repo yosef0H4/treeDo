@@ -26,6 +26,8 @@ private val e = KeyEvent("e")
 private val f = KeyEvent("f")
 private val g = KeyEvent("g")
 private val x = KeyEvent("x")
+private val moveUp = KeyEvent("[")
+private val moveDown = KeyEvent("]")
 
 internal fun Modifier.onTodoKeyEvent(
     mode: InputMode,
@@ -39,12 +41,13 @@ internal fun Modifier.onTodoKeyEvent(
     onDelete: () -> Unit,
     onToggleExpand: () -> Unit,
     onSync: () -> Unit,
-    onSubmitEditor: (String?, TodoItem?, String, NodeKind, String, Boolean, TaskRarity?) -> Unit,
+    onSubmitEditor: (String?, TodoItem?, String, NodeKind, String, Boolean, TaskRarity?, String?) -> Unit,
     onOpenSettings: () -> Unit,
     onSubmitSettings: (String) -> Unit,
     onToggleScreen: () -> Unit,
     onCreateChild: () -> Unit,
     onEditSelected: () -> Unit,
+    onMoveItem: (delta: Int) -> Unit,
 ): Modifier = onKeyEvent { event ->
     when (mode) {
         is InputMode.Browsing -> when (event) {
@@ -58,6 +61,8 @@ internal fun Modifier.onTodoKeyEvent(
             s -> onSync()
             a -> if (screenMode == ScreenMode.EDITOR) onCreateChild() else return@onKeyEvent false
             x -> if (screenMode == ScreenMode.EDITOR) onToggleExpand() else return@onKeyEvent false
+            moveUp -> if (screenMode == ScreenMode.EDITOR) onMoveItem(-1) else return@onKeyEvent false
+            moveDown -> if (screenMode == ScreenMode.EDITOR) onMoveItem(1) else return@onKeyEvent false
             e -> onToggleScreen()
             q, Escape -> exitProcess(0)
             else -> return@onKeyEvent false
@@ -67,7 +72,8 @@ internal fun Modifier.onTodoKeyEvent(
                 val next = when (mode.selectedField) {
                     EditorField.Title -> EditorField.Title
                     EditorField.Kind -> EditorField.Title
-                    EditorField.Timeout -> EditorField.Kind
+                    EditorField.Rotation -> EditorField.Kind
+                    EditorField.Timeout -> if (mode.kind == NodeKind.ROTATING_FOLDER) EditorField.Rotation else EditorField.Kind
                     EditorField.Rarity -> EditorField.Timeout
                     EditorField.Save -> EditorField.Rarity
                     EditorField.Delete -> EditorField.Save
@@ -77,7 +83,8 @@ internal fun Modifier.onTodoKeyEvent(
             ArrowDown -> {
                 val next = when (mode.selectedField) {
                     EditorField.Title -> EditorField.Kind
-                    EditorField.Kind -> EditorField.Timeout
+                    EditorField.Kind -> if (mode.kind == NodeKind.ROTATING_FOLDER) EditorField.Rotation else EditorField.Timeout
+                    EditorField.Rotation -> EditorField.Timeout
                     EditorField.Timeout -> EditorField.Rarity
                     EditorField.Rarity -> EditorField.Save
                     EditorField.Save -> if (mode.item != null && mode.item.id != DAY_ROOT_ID) EditorField.Delete else EditorField.Save
@@ -88,7 +95,7 @@ internal fun Modifier.onTodoKeyEvent(
             Enter -> when (mode.selectedField) {
                 EditorField.Save -> {
                     if (mode.title.isNotBlank() || mode.item?.id == DAY_ROOT_ID) {
-                        onSubmitEditor(mode.parentId, mode.item, mode.title, mode.kind, mode.timeout, mode.hasTimeout, mode.rarity)
+                        onSubmitEditor(mode.parentId, mode.item, mode.title, mode.kind, mode.timeout, mode.hasTimeout, mode.rarity, mode.rotationChildId)
                     }
                 }
                 EditorField.Delete -> {
@@ -113,10 +120,21 @@ internal fun Modifier.onTodoKeyEvent(
                 when (mode.selectedField) {
                     EditorField.Kind -> {
                         val next = when (event) {
-                            ArrowLeft, ArrowRight -> if (mode.kind == NodeKind.TASK) NodeKind.FOLDER else NodeKind.TASK
+                            ArrowRight -> NodeKind.entries[(NodeKind.entries.indexOf(mode.kind) + 1) % NodeKind.entries.size]
+                            ArrowLeft -> NodeKind.entries[(NodeKind.entries.indexOf(mode.kind) - 1 + NodeKind.entries.size) % NodeKind.entries.size]
                             else -> mode.kind
                         }
                         if (mode.item?.id != DAY_ROOT_ID) onModeChange(mode.copy(kind = next))
+                    }
+                    EditorField.Rotation -> {
+                        if (mode.rotationChildren.isEmpty()) return@onKeyEvent false
+                        val index = mode.rotationChildren.indexOfFirst { it.id == mode.rotationChildId }
+                        val nextIndex = when (event) {
+                            ArrowRight -> (index + 1).coerceAtLeast(0) % mode.rotationChildren.size
+                            ArrowLeft -> if (index <= 0) mode.rotationChildren.lastIndex else index - 1
+                            else -> return@onKeyEvent false
+                        }
+                        onModeChange(mode.copy(rotationChildId = mode.rotationChildren[nextIndex].id))
                     }
                     EditorField.Rarity -> {
                         val entries = TaskRarity.entries

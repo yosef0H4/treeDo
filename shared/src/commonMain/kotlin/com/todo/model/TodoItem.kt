@@ -22,6 +22,7 @@ enum class TaskRarity(val weight: Int) {
 enum class NodeKind {
     TASK,
     FOLDER,
+    ROTATING_FOLDER,
 }
 
 @Serializable
@@ -60,6 +61,12 @@ data class TodoItem(
     val nextDueAt: Long?,
     val explicitRarity: TaskRarity?,
     val effectiveRarity: TaskRarity,
+    val sortPosition: Long? = null,
+    val rotationCurrentChildId: String? = null,
+    val rotationCycleStartedAt: Long? = null,
+    val rotationAvailableAt: Long? = null,
+    val lastOutcomeAt: Long? = null,
+    val lastRotationCompletedAt: Long? = null,
     val isExpanded: Boolean = false,
     val deleted: Boolean = false,
     val createdAt: Long = Clock.System.now().toEpochMilliseconds(),

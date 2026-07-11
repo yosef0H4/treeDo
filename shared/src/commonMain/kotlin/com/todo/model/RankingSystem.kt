@@ -22,16 +22,14 @@ object RankingSystem {
         TIMEOUT_FAIL,
     }
 
-    fun basePointsByTask(items: List<TodoItem>): Map<String, Int> {
+    fun basePointsByTask(items: List<TodoItem>, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): Map<String, Int> {
         val active = items.filter { !it.deleted }
-        val children = active.groupBy { it.parentId }
+        val snapshot = TaskTree.resolve(active)
         val result = mutableMapOf<String, Int>()
         val root = active.firstOrNull { it.id == DAY_ROOT_ID } ?: return result
 
         fun hasLeaf(node: TodoItem): Boolean {
-            val kids = children[node.id].orEmpty()
-            return if (kids.isEmpty()) node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID
-            else kids.any { hasLeaf(it) }
+            return snapshot.requiredLeaves(node, now).isNotEmpty()
         }
 
         // The 2000-point daily pool is split hierarchically: each node hands its budget down to
@@ -43,17 +41,24 @@ object RankingSystem {
         // leaves receive 0, acting as reminders. Empty branches are skipped so their share isn't
         // lost. This value is fixed per leaf regardless of which sibling is currently surfaced;
         // "one at a time" is a display/timeout concept, handled by currentRepresentativeLeaves.
-        fun distribute(node: TodoItem, budget: Double) {
-            val kids = children[node.id].orEmpty()
+        fun distribute(node: TodoItem, budget: Double, selectedPlainFolder: Boolean = false) {
+            val allKids = snapshot.children(node.id)
+            val kids = when {
+                node.kind == NodeKind.ROTATING_FOLDER && !snapshot.isRotationAvailable(node, now) -> emptyList()
+                node.kind == NodeKind.ROTATING_FOLDER -> listOfNotNull(snapshot.selectedChild(node))
+                node.kind == NodeKind.FOLDER && selectedPlainFolder -> allKids.firstOrNull { hasLeaf(it) }?.let(::listOf).orEmpty()
+                else -> allKids
+            }
             if (kids.isEmpty()) {
                 if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) result[node.id] = budget.toInt()
                 return
             }
             val eligible = kids.filter { hasLeaf(it) }
-            val totalWeight = eligible.sumOf { it.effectiveRarity.weight }
+            val totalWeight = eligible.sumOf { snapshot.scoringRarity(it, now).weight }
             eligible.forEach { child ->
-                val share = if (totalWeight <= 0) 0.0 else budget * child.effectiveRarity.weight / totalWeight
-                distribute(child, share)
+                val childWeight = snapshot.scoringRarity(child, now).weight
+                val share = if (totalWeight <= 0) 0.0 else budget * childWeight / totalWeight
+                distribute(child, share, selectedPlainFolder = node.kind == NodeKind.ROTATING_FOLDER && child.kind == NodeKind.FOLDER)
             }
         }
 

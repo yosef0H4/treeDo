@@ -41,7 +41,9 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
     }
 
     override suspend fun replaceAll(items: List<TodoItem>) = withContext(Dispatchers.Default) {
-        items.forEach { upsertRaw(it) }
+        db.transaction {
+            items.forEach { upsertRaw(it) }
+        }
     }
 
     override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
@@ -130,6 +132,12 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
             nextDueAt = item.nextDueAt,
             explicitRarity = item.explicitRarity?.name,
             effectiveRarity = item.effectiveRarity.name,
+            sortPosition = item.sortPosition,
+            rotationCurrentChildId = item.rotationCurrentChildId,
+            rotationCycleStartedAt = item.rotationCycleStartedAt,
+            rotationAvailableAt = item.rotationAvailableAt,
+            lastOutcomeAt = item.lastOutcomeAt,
+            lastRotationCompletedAt = item.lastRotationCompletedAt,
             isExpanded = if (item.isExpanded) 1L else 0L,
             deleted = if (item.deleted) 1L else 0L,
             createdAt = item.createdAt,
@@ -149,6 +157,12 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         nextDueAt = nextDueAt,
         explicitRarity = explicitRarity?.let { runCatching { TaskRarity.valueOf(it) }.getOrNull() },
         effectiveRarity = runCatching { TaskRarity.valueOf(effectiveRarity) }.getOrDefault(TaskRarity.RARE),
+        sortPosition = sortPosition,
+        rotationCurrentChildId = rotationCurrentChildId,
+        rotationCycleStartedAt = rotationCycleStartedAt,
+        rotationAvailableAt = rotationAvailableAt,
+        lastOutcomeAt = lastOutcomeAt,
+        lastRotationCompletedAt = lastRotationCompletedAt,
         isExpanded = isExpanded != 0L,
         deleted = deleted != 0L,
         createdAt = createdAt,
