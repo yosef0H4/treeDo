@@ -586,8 +586,6 @@ private fun RailEditorTree(
 ) {
     val laneStep = 34.dp
     val baseLaneOffset = 25.dp
-    val maxDepth = uiState.editorItems.maxOfOrNull { it.depth } ?: 0
-    val laneAreaWidth = 50.dp + (maxDepth * laneStep.value).dp
     val activeEdges = remember(uiState.editorItems, uiState.currentTaskPathIds) {
         activeEdgeChildIds(uiState.editorItems, uiState.currentTaskPathIds)
     }
@@ -599,6 +597,9 @@ private fun RailEditorTree(
         uiState.editorItems.forEachIndexed { index, row ->
             val rc = railRarityColor(row.rarityToken)
             val laneOffset = baseLaneOffset + (row.depth * laneStep.value).dp
+            // Size each row's gutter only for its own nesting depth. A global max-depth
+            // gutter makes expanding one branch push every title in the tree to the right.
+            val laneAreaWidth = 50.dp + (row.depth * laneStep.value).dp
             val iconSize = if (!row.isLeafTask) 46.dp else 38.dp
             val iconFontSize = if (!row.isLeafTask) 19.sp else 15.sp
             val toggleModifier = if (row.canExpand) {
