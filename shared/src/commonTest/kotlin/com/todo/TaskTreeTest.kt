@@ -11,6 +11,23 @@ import kotlin.test.assertTrue
 
 class TaskTreeTest {
     @Test
+    fun dayIsConcreteRepeatingTaskFolderAndVanishedInheritsThroughContainers() {
+        val folder = testNode("folder").copy(explicitVanished = true)
+        val taskFolder = testTask("unit", parentId = "folder").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null)
+        val leaf = testTask("leaf", parentId = "unit").copy(explicitVanished = null)
+        val repeatedLeaf = testTask("repeat", parentId = "unit").copy(explicitVanished = false)
+        val items = TaskTree.ensureDayRoot(listOf(folder, taskFolder, leaf, repeatedLeaf), now = 1)
+
+        val root = items.first { it.id == com.todo.model.DAY_ROOT_ID }
+        assertEquals(NodeKind.TASK_FOLDER, root.kind)
+        assertEquals(false, root.explicitVanished)
+        assertTrue(items.first { it.id == "leaf" }.effectiveVanished)
+        assertFalse(items.first { it.id == "repeat" }.effectiveVanished)
+        assertTrue(TaskTree.actionableLeafTasks(items).map { it.id }.containsAll(listOf("leaf", "repeat")))
+        assertFalse(TaskTree.actionableLeafTasks(items).any { it.id == "unit" })
+    }
+
+    @Test
     fun rotatingFolderExposesOnlySelectedImmediateChild() {
         val items = TaskTree.ensureDayRoot(listOf(
             rotating("rotation", "second"),
@@ -59,7 +76,7 @@ class TaskTreeTest {
     fun selectedTaskFolderRequiresWholeUnitButSurfacesMostUrgentLeaf() {
         val items = TaskTree.ensureDayRoot(listOf(
             rotating("rotation", "workout").copy(rotationCycleStartedAt = 10),
-            testTask("workout", parentId = "rotation"),
+            testTask("workout", parentId = "rotation").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
             testTask("legs", parentId = "workout", dueAt = 500).copy(lastOutcomeAt = 11),
             testTask("arms", parentId = "workout", dueAt = 100),
         ), now = 1)
@@ -136,7 +153,7 @@ class TaskTreeTest {
     fun taskFolderCompletionRequiresEveryLeafOutcomeAfterCycleStart() {
         val items = TaskTree.ensureDayRoot(listOf(
             rotating("rotation", "workout").copy(rotationCycleStartedAt = 100),
-            testTask("workout", parentId = "rotation"),
+            testTask("workout", parentId = "rotation").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
             testTask("old", parentId = "workout").copy(lastOutcomeAt = 99),
             testTask("new", parentId = "workout").copy(lastOutcomeAt = 101),
         ), now = 1)
@@ -291,7 +308,7 @@ class TaskTreeTest {
     fun taskFolderOnlyExposesNearestDueChild() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("workout", title = "Workout", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("pushups", title = "Pushups", parentId = "workout", time = 60, dueAt = 5_000),
                 testTask("pullups", title = "Pullups", parentId = "workout", time = 30, dueAt = 3_000),
             ),
@@ -307,7 +324,7 @@ class TaskTreeTest {
     fun tiedDeadlinesBreakByHigherRarity() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("workout", title = "Workout", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000, rarity = TaskRarity.COMMON),
                 testTask("pullups", title = "Pullups", parentId = "workout", dueAt = 5_000, rarity = TaskRarity.MYTHIC),
             ),
@@ -323,8 +340,8 @@ class TaskTreeTest {
     fun nestedTaskFoldersBubbleUpASingleLeaf() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("workout", title = "Workout", dueAt = 1_000),
-                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000),
+                testTask("workout", title = "Workout", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("doPushups", title = "Do 5 pushups", parentId = "pushups", dueAt = 2_000),
                 testTask("relax", title = "Relax", parentId = "pushups", dueAt = 4_000),
             ),
@@ -341,10 +358,10 @@ class TaskTreeTest {
         val items = TaskTree.ensureDayRoot(
             listOf(
                 testNode("chores", title = "Chores"),
-                testTask("workout", title = "Workout", parentId = "chores", dueAt = 1_000),
+                testTask("workout", title = "Workout", parentId = "chores", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000),
                 testTask("pullups", title = "Pullups", parentId = "workout", dueAt = 3_000),
-                testTask("cleaning", title = "Cleaning", parentId = "chores", dueAt = 2_000),
+                testTask("cleaning", title = "Cleaning", parentId = "chores", dueAt = 2_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("dishes", title = "Dishes", parentId = "cleaning", dueAt = 500),
                 testTask("laundry", title = "Laundry", parentId = "cleaning", dueAt = 4_000),
             ),
@@ -360,7 +377,7 @@ class TaskTreeTest {
     fun hiddenSiblingIsNotOverdueEvenPastItsOwnDeadline() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("workout", title = "Workout", dueAt = 1_000),
+                testTask("workout", title = "Workout", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 100),
                 testTask("pullups", title = "Pullups", parentId = "workout", dueAt = 5_000),
             ),
@@ -376,8 +393,8 @@ class TaskTreeTest {
     fun representativePathIncludesFolderAndLeafChain() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("workout", title = "Workout", dueAt = 1_000),
-                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000),
+                testTask("workout", title = "Workout", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
+                testTask("pushups", title = "Pushups", parentId = "workout", dueAt = 5_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("doPushups", title = "Do 5 pushups", parentId = "pushups", dueAt = 2_000),
                 testTask("relax", title = "Relax", parentId = "pushups", dueAt = 4_000),
             ),
@@ -394,7 +411,7 @@ class TaskTreeTest {
     fun representativePathIsNullForEmptyTaskFolder() {
         val withEmptyFolder = TaskTree.ensureDayRoot(
             listOf(
-                testTask("solo-parent", title = "Solo parent", dueAt = 1_000),
+                testTask("solo-parent", title = "Solo parent", dueAt = 1_000).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testNode("empty-folder", title = "Empty", parentId = "solo-parent"),
             ),
             now = 1,

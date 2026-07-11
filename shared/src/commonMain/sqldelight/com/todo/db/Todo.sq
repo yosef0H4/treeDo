@@ -9,6 +9,8 @@ CREATE TABLE TodoItem (
     nextDueAt INTEGER,
     explicitRarity TEXT,
     effectiveRarity TEXT NOT NULL,
+    explicitVanished INTEGER,
+    effectiveVanished INTEGER NOT NULL DEFAULT 0,
     sortPosition INTEGER,
     rotationCurrentChildId TEXT,
     rotationCycleStartedAt INTEGER,
@@ -45,6 +47,8 @@ INSERT OR REPLACE INTO TodoItem(
     nextDueAt,
     explicitRarity,
     effectiveRarity,
+    explicitVanished,
+    effectiveVanished,
     sortPosition,
     rotationCurrentChildId,
     rotationCycleStartedAt,
@@ -57,7 +61,7 @@ INSERT OR REPLACE INTO TodoItem(
     updatedAt,
     syncedAt
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 deleteById:
 UPDATE TodoItem SET deleted = 1, updatedAt = ? WHERE id = ?;

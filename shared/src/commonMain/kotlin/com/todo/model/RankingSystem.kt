@@ -42,6 +42,10 @@ object RankingSystem {
         // lost. This value is fixed per leaf regardless of which sibling is currently surfaced;
         // "one at a time" is a display/timeout concept, handled by currentRepresentativeLeaves.
         fun distribute(node: TodoItem, budget: Double, selectedPlainFolder: Boolean = false) {
+            if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) {
+                result[node.id] = budget.toInt()
+                return
+            }
             val allKids = snapshot.children(node.id)
             val kids = when {
                 node.kind == NodeKind.ROTATING_FOLDER && !snapshot.isRotationAvailable(node, now) -> emptyList()
@@ -49,10 +53,7 @@ object RankingSystem {
                 node.kind == NodeKind.FOLDER && selectedPlainFolder -> allKids.firstOrNull { hasLeaf(it) }?.let(::listOf).orEmpty()
                 else -> allKids
             }
-            if (kids.isEmpty()) {
-                if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) result[node.id] = budget.toInt()
-                return
-            }
+            if (kids.isEmpty()) return
             val eligible = kids.filter { hasLeaf(it) }
             val totalWeight = eligible.sumOf { snapshot.scoringRarity(it, now).weight }
             eligible.forEach { child ->

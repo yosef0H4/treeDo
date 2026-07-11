@@ -147,6 +147,23 @@ class TodoListViewModelActionsTest {
     }
 
     @Test
+    fun vanishedTaskScoresThenLeavesATombstone() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.setProfile(RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0))
+        repo.upsert(testTask(id = "vanish", title = "One shot", dueAt = 1_000).copy(explicitVanished = true, effectiveVanished = true))
+        val item = awaitItem(repo, "vanish")
+
+        vm.markSuccess(item)
+
+        awaitUntil { repo.getById("vanish")?.deleted == true }
+        assertTrue(repo.getProfile().rankMmr > 1_000, "vanished tasks retain their success score")
+        assertTrue(repo.getById("vanish")!!.deleted)
+        assertTrue(repo.getAllItems().none { it.id == "vanish" && !it.deleted })
+    }
+
+    @Test
     fun repeatedCompletionWhileTheFirstIsPersistingOnlyAppliesOnce() = runBlocking {
         val repo = repo()
         val vm = TodoListViewModel(repo, FakeSyncer())
@@ -187,7 +204,7 @@ class TodoListViewModelActionsTest {
         awaitUntil { repo.getAllItems().isNotEmpty() }
         val originalProfile = RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0)
         repo.setProfile(originalProfile)
-        repo.upsert(testTask(id = "workout", title = "Workout", time = 60, dueAt = 1_000, rarity = TaskRarity.RARE))
+        repo.upsert(testTask(id = "workout", title = "Workout", time = 60, dueAt = 1_000, rarity = TaskRarity.RARE).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null))
         // "pushups" is overdue but hidden behind "pullups" (the nearer-due representative).
         repo.upsert(testTask(id = "pushups", title = "Pushups", parentId = "workout", time = 60, dueAt = 100, rarity = TaskRarity.RARE))
         repo.upsert(testTask(id = "pullups", title = "Pullups", parentId = "workout", time = 60, dueAt = 5_000, rarity = TaskRarity.RARE))

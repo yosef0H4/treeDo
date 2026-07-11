@@ -48,6 +48,9 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
 
     override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
         val current = TaskTree.ensureDayRoot(getAllItems())
+        val parent = item.parentId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
+        if (parent?.kind == NodeKind.TASK) return@withContext
+        if (item.kind == NodeKind.TASK && current.any { it.parentId == item.id && !it.deleted }) return@withContext
         val merged = current.filterNot { it.id == item.id } + item
         val recomputed = TaskTree.recompute(merged)
         recomputed.forEach { upsertRaw(it) }
@@ -132,6 +135,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
             nextDueAt = item.nextDueAt,
             explicitRarity = item.explicitRarity?.name,
             effectiveRarity = item.effectiveRarity.name,
+            explicitVanished = item.explicitVanished?.let { if (it) 1L else 0L },
+            effectiveVanished = if (item.effectiveVanished) 1L else 0L,
             sortPosition = item.sortPosition,
             rotationCurrentChildId = item.rotationCurrentChildId,
             rotationCycleStartedAt = item.rotationCycleStartedAt,
@@ -157,6 +162,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         nextDueAt = nextDueAt,
         explicitRarity = explicitRarity?.let { runCatching { TaskRarity.valueOf(it) }.getOrNull() },
         effectiveRarity = runCatching { TaskRarity.valueOf(effectiveRarity) }.getOrDefault(TaskRarity.RARE),
+        explicitVanished = explicitVanished?.let { it != 0L },
+        effectiveVanished = effectiveVanished != 0L,
         sortPosition = sortPosition,
         rotationCurrentChildId = rotationCurrentChildId,
         rotationCycleStartedAt = rotationCycleStartedAt,

@@ -16,6 +16,8 @@ object TodoTable : IdTable<String>("todo_item") {
     val nextDueAt = long("next_due_at").nullable()
     val explicitRarity = varchar("explicit_rarity", 32).nullable()
     val effectiveRarity = varchar("effective_rarity", 32).default("RARE")
+    val explicitVanished = bool("explicit_vanished").nullable()
+    val effectiveVanished = bool("effective_vanished").default(false)
     val sortPosition = long("sort_position").nullable()
     val rotationCurrentChildId = varchar("rotation_current_child_id", 36).nullable()
     val rotationCycleStartedAt = long("rotation_cycle_started_at").nullable()

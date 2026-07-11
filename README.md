@@ -244,12 +244,10 @@ The seeded scenario is designed to verify the current editor rules visually:
 
 - Every task has an absolute daily deadline.
 - The editor is a tree rooted at a fixed `Day` node.
-- Users create only `Task` and `Folder`; a task with children behaves like an internal task-folder for scoring.
-- Folders inherit timeout and rarity from the closest ancestor unless they override it.
+- Users create `Task`, `Task Folder`, `Folder`, and `Rotating Folder`. Only a `Task Folder` can organize task children and split its budget across them.
+- Folders inherit timeout, rarity, and vanished status from the closest ancestor unless they override it.
 - If you create a task with a time that has already passed today, it schedules for tomorrow.
-- Success moves that task to the same time on the next day.
-- Timeout failure also moves it to the next day, but applies a larger MMR penalty.
-- Manual skip applies half of the normal failure penalty.
+- Success, timeout failure, and manual skip normally move a task to the next day. An effectively vanished task instead disappears after its normal outcome score is applied.
 - Only the 4 nearest tasks appear on the main screen.
 - Only actionable leaf tasks appear on the main screen and on Wear OS.
 - Each task has a rarity: `Common`, `Uncommon`, `Rare`, `Epic`, `Legend`, `Mythic`.

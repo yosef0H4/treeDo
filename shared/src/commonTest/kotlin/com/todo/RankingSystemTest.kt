@@ -76,7 +76,7 @@ class RankingSystemTest {
     fun taskFoldersAndFoldersDoNotReceivePoolPoints() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("parent", "Parent", time = 60, rarity = TaskRarity.RARE),
+                testTask("parent", "Parent", time = 60, rarity = TaskRarity.RARE).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testFolder("empty-folder", "Empty folder", parentId = "parent", rarity = TaskRarity.RARE),
             ),
             now = 1,
@@ -91,7 +91,7 @@ class RankingSystemTest {
     fun onlyLeafTasksSharePoolWhenTaskFolderContainsTasks() {
         val items = TaskTree.ensureDayRoot(
             listOf(
-                testTask("parent", "Parent", time = 60, rarity = TaskRarity.RARE),
+                testTask("parent", "Parent", time = 60, rarity = TaskRarity.RARE).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testFolder("folder", "Folder", parentId = "parent", rarity = TaskRarity.RARE),
                 testTask("leaf", "Leaf", parentId = "folder", time = 90, rarity = TaskRarity.RARE),
             ),
@@ -112,7 +112,7 @@ class RankingSystemTest {
             listOf(
                 testTask("task", "task", rarity = TaskRarity.UNCOMMON),
                 testTask("task2", "task2", rarity = TaskRarity.RARE),
-                testTask("task3", "task3", rarity = TaskRarity.EPIC),
+                testTask("task3", "task3", rarity = TaskRarity.EPIC).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
                 testTask("fasd", "fasd", parentId = "task3", rarity = TaskRarity.EPIC),
                 testTask("fsad", "fsad", parentId = "task3", rarity = TaskRarity.EPIC),
             ),

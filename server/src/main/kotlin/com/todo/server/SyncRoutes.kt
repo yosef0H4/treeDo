@@ -35,6 +35,8 @@ fun Routing.syncRoutes() {
                             it[nextDueAt] = item.nextDueAt
                             it[explicitRarity] = item.explicitRarity?.name
                             it[effectiveRarity] = item.effectiveRarity.name
+                            it[explicitVanished] = item.explicitVanished
+                            it[effectiveVanished] = item.effectiveVanished
                             it[sortPosition] = item.sortPosition
                             it[rotationCurrentChildId] = item.rotationCurrentChildId
                             it[rotationCycleStartedAt] = item.rotationCycleStartedAt
@@ -57,6 +59,8 @@ fun Routing.syncRoutes() {
                             it[nextDueAt] = item.nextDueAt
                             it[explicitRarity] = item.explicitRarity?.name
                             it[effectiveRarity] = item.effectiveRarity.name
+                            it[explicitVanished] = item.explicitVanished
+                            it[effectiveVanished] = item.effectiveVanished
                             it[sortPosition] = item.sortPosition
                             it[rotationCurrentChildId] = item.rotationCurrentChildId
                             it[rotationCycleStartedAt] = item.rotationCycleStartedAt
@@ -123,6 +127,8 @@ fun Routing.syncRoutes() {
                             nextDueAt = it[TodoTable.nextDueAt],
                             explicitRarity = it[TodoTable.explicitRarity]?.let(TaskRarity::valueOf),
                             effectiveRarity = TaskRarity.valueOf(it[TodoTable.effectiveRarity]),
+                            explicitVanished = it[TodoTable.explicitVanished],
+                            effectiveVanished = it[TodoTable.effectiveVanished],
                             sortPosition = it[TodoTable.sortPosition],
                             rotationCurrentChildId = it[TodoTable.rotationCurrentChildId],
                             rotationCycleStartedAt = it[TodoTable.rotationCycleStartedAt],

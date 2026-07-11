@@ -44,7 +44,7 @@ internal fun Modifier.onTodoKeyEvent(
     onDelete: () -> Unit,
     onToggleExpand: () -> Unit,
     onSync: () -> Unit,
-    onSubmitEditor: (String?, TodoItem?, String, NodeKind, String, Boolean, TaskRarity?, String?) -> Unit,
+    onSubmitEditor: (String?, TodoItem?, String, NodeKind, String, Boolean, TaskRarity?, Boolean?, String?, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
     onSubmitSettings: (String) -> Unit,
     onToggleScreen: () -> Unit,
@@ -68,7 +68,7 @@ internal fun Modifier.onTodoKeyEvent(
             f -> if (screenMode == ScreenMode.MAIN) onFail() else return@onKeyEvent false
             g -> onOpenSettings()
             s -> onSync()
-            a -> if (screenMode == ScreenMode.EDITOR) onCreateChild() else return@onKeyEvent false
+            a -> if (screenMode == ScreenMode.EDITOR && selectedEditorItem?.kind != NodeKind.TASK) onCreateChild() else return@onKeyEvent false
             x -> if (screenMode == ScreenMode.EDITOR) onToggleExpand() else return@onKeyEvent false
             moveUp -> if (screenMode == ScreenMode.EDITOR) onMoveItem(-1) else return@onKeyEvent false
             moveDown -> if (screenMode == ScreenMode.EDITOR) onMoveItem(1) else return@onKeyEvent false
@@ -87,7 +87,8 @@ internal fun Modifier.onTodoKeyEvent(
                     EditorField.Rotation -> EditorField.Kind
                     EditorField.Timeout -> if (mode.kind == NodeKind.ROTATING_FOLDER) EditorField.Rotation else EditorField.Kind
                     EditorField.Rarity -> EditorField.Timeout
-                    EditorField.Save -> EditorField.Rarity
+                    EditorField.Vanished -> EditorField.Rarity
+                    EditorField.Save -> EditorField.Vanished
                     EditorField.Delete -> EditorField.Save
                 }
                 onModeChange(mode.copy(selectedField = next, fieldEditing = false))
@@ -98,7 +99,8 @@ internal fun Modifier.onTodoKeyEvent(
                     EditorField.Kind -> if (mode.kind == NodeKind.ROTATING_FOLDER) EditorField.Rotation else EditorField.Timeout
                     EditorField.Rotation -> EditorField.Timeout
                     EditorField.Timeout -> EditorField.Rarity
-                    EditorField.Rarity -> EditorField.Save
+                    EditorField.Rarity -> EditorField.Vanished
+                    EditorField.Vanished -> EditorField.Save
                     EditorField.Save -> if (mode.item != null && mode.item.id != DAY_ROOT_ID) EditorField.Delete else EditorField.Save
                     EditorField.Delete -> EditorField.Delete
                 }
@@ -107,7 +109,11 @@ internal fun Modifier.onTodoKeyEvent(
             Enter -> when (mode.selectedField) {
                 EditorField.Save -> {
                     if (mode.title.isNotBlank() || mode.item?.id == DAY_ROOT_ID) {
-                        onSubmitEditor(mode.parentId, mode.item, mode.title, mode.kind, mode.timeout, mode.hasTimeout, mode.rarity, mode.rotationChildId)
+                        if (mode.item != null && mode.item.kind != NodeKind.TASK && mode.kind == NodeKind.TASK && mode.hasChildren) {
+                            onModeChange(InputMode.ConfirmingTaskConversion(mode))
+                        } else {
+                            onSubmitEditor(mode.parentId, mode.item, mode.title, mode.kind, mode.timeout, mode.hasTimeout, mode.rarity, mode.explicitVanished, mode.rotationChildId, false)
+                        }
                     }
                 }
                 EditorField.Delete -> {
@@ -163,6 +169,15 @@ internal fun Modifier.onTodoKeyEvent(
                             else -> return@onKeyEvent false
                         }
                     }
+                    EditorField.Vanished -> {
+                        val next = when (event) {
+                            // Repeating the selected label clears the explicit value back to inheritance.
+                            ArrowLeft -> if (mode.explicitVanished == false && mode.item?.id != DAY_ROOT_ID) null else false
+                            ArrowRight -> if (mode.explicitVanished == true && mode.item?.id != DAY_ROOT_ID) null else true
+                            else -> return@onKeyEvent false
+                        }
+                        onModeChange(mode.copy(explicitVanished = next))
+                    }
                     EditorField.Timeout -> {
                         if (event == ArrowLeft || event == ArrowRight) {
                             if (mode.item?.id != DAY_ROOT_ID) onModeChange(mode.copy(hasTimeout = !mode.hasTimeout))
@@ -179,6 +194,26 @@ internal fun Modifier.onTodoKeyEvent(
                     else -> return@onKeyEvent false
                 }
             }
+        }
+        is InputMode.ConfirmingTaskConversion -> when (event) {
+            Enter -> {
+                val editing = mode.editing
+                onSubmitEditor(
+                    editing.parentId,
+                    editing.item,
+                    editing.title,
+                    editing.kind,
+                    editing.timeout,
+                    editing.hasTimeout,
+                    editing.rarity,
+                    editing.explicitVanished,
+                    editing.rotationChildId,
+                    true,
+                )
+                onModeChange(InputMode.Browsing)
+            }
+            Escape -> onModeChange(mode.editing)
+            else -> return@onKeyEvent false
         }
         is InputMode.EditingSettings -> when {
             event == ArrowUp -> if (mode.editing) onModeChange(mode.copy(editing = false)) else {

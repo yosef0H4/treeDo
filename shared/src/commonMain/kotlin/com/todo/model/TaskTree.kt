@@ -55,7 +55,7 @@ object TaskTree {
                     selected.kind == NodeKind.ROTATING_FOLDER -> scoringRarity(selected, now, visiting + node.id)
                     selected.kind == NodeKind.FOLDER -> requiredLeavesCached(selected, now, true)
                         .firstOrNull()?.effectiveRarity ?: selected.effectiveRarity
-                    selected.kind == NodeKind.TASK && selectedKids.isNotEmpty() -> selected.effectiveRarity
+                    selected.kind == NodeKind.TASK_FOLDER -> selected.effectiveRarity
                     else -> selected.effectiveRarity
                 }
             } ?: node.effectiveRarity
@@ -77,6 +77,10 @@ object TaskTree {
             selectedFromRotation: Boolean,
         ): List<TodoItem> {
             if (!visiting.add(node.id)) return emptyList()
+            if (node.kind == NodeKind.TASK) {
+                visiting.remove(node.id)
+                return if (node.id == DAY_ROOT_ID) emptyList() else listOf(node)
+            }
             val kids = children(node.id)
             val result = when {
                 kids.isEmpty() -> if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) listOf(node) else emptyList()
@@ -125,8 +129,9 @@ object TaskTree {
             if (pathCache.containsKey(key)) return pathCache[key]
             fun resolve(node: TodoItem, path: List<TodoItem>, visiting: Set<String>, selected: Boolean): List<TodoItem>? {
                 if (node.id in visiting) return null
+                if (node.kind == NodeKind.TASK) return path + node
                 val kids = children(node.id)
-                if (kids.isEmpty()) return if (node.kind == NodeKind.TASK) path + node else null
+                if (kids.isEmpty()) return null
                 val nextVisiting = visiting + node.id
                 if (node.kind == NodeKind.ROTATING_FOLDER) {
                     val child = selectedChild(node) ?: return null
@@ -146,9 +151,10 @@ object TaskTree {
         fun representativeLeaves(now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
             val root = byId[DAY_ROOT_ID] ?: return emptyList()
             fun collect(node: TodoItem): List<TodoItem> {
+                if (node.kind == NodeKind.TASK) return listOf(node)
                 val kids = children(node.id)
                 return when {
-                    kids.isEmpty() -> if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) listOf(node) else emptyList()
+                    kids.isEmpty() -> emptyList()
                     node.kind == NodeKind.ROTATING_FOLDER -> representativePath(node, now)?.let { listOf(it.leaf) }.orEmpty()
                     node.kind == NodeKind.FOLDER -> kids.flatMap(::collect)
                     else -> representativePath(node, now)?.let { listOf(it.leaf) }.orEmpty()
@@ -165,9 +171,10 @@ object TaskTree {
         fun timeoutEligibleLeaves(now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
             val root = byId[DAY_ROOT_ID] ?: return emptyList()
             fun collect(node: TodoItem): List<TodoItem> {
+                if (node.kind == NodeKind.TASK) return listOf(node)
                 val kids = children(node.id)
                 return when {
-                    kids.isEmpty() -> if (node.kind == NodeKind.TASK && node.id != DAY_ROOT_ID) listOf(node) else emptyList()
+                    kids.isEmpty() -> emptyList()
                     node.kind == NodeKind.ROTATING_FOLDER -> requiredLeaves(node, now)
                     node.kind == NodeKind.FOLDER -> kids.flatMap(::collect)
                     else -> representativePath(node, now)?.let { listOf(it.leaf) }.orEmpty()
@@ -185,12 +192,14 @@ object TaskTree {
             parentId = null,
             title = DAY_ROOT_TITLE,
             icon = DAY_ROOT_ICON,
-            kind = NodeKind.FOLDER,
+            kind = NodeKind.TASK_FOLDER,
             explicitScheduledTimeMinutes = 7 * 60,
             effectiveScheduledTimeMinutes = 7 * 60,
             nextDueAt = null,
             explicitRarity = TaskRarity.RARE,
             effectiveRarity = TaskRarity.RARE,
+            explicitVanished = false,
+            effectiveVanished = false,
             isExpanded = true,
             createdAt = now,
             updatedAt = now,
@@ -207,11 +216,12 @@ object TaskTree {
         val children = active.groupBy { it.parentId }
         val result = mutableListOf<TodoItem>()
 
-        fun walk(item: TodoItem, inheritedTime: Int, inheritedRarity: TaskRarity) {
+        fun walk(item: TodoItem, inheritedTime: Int, inheritedRarity: TaskRarity, inheritedVanished: Boolean) {
             val effectiveTime = item.explicitScheduledTimeMinutes ?: inheritedTime
             val effectiveRarity = item.explicitRarity ?: inheritedRarity
+            val effectiveVanished = item.explicitVanished ?: inheritedVanished
             val childList = children[item.id].orEmpty().sortedWith(timelineSort())
-            val nextDueAt = if (item.kind == NodeKind.TASK && childList.isEmpty()) {
+            val nextDueAt = if (item.kind == NodeKind.TASK) {
                 val currentDue = item.nextDueAt ?: RecurringTaskScheduler.nextDueAt(effectiveTime, now)
                 if (currentDue <= now) {
                     var rolled = currentDue
@@ -228,19 +238,23 @@ object TaskTree {
             result += item.copy(
                 effectiveScheduledTimeMinutes = effectiveTime,
                 effectiveRarity = effectiveRarity,
+                effectiveVanished = effectiveVanished,
                 nextDueAt = nextDueAt,
             )
-            childList.forEach { walk(it, effectiveTime, effectiveRarity) }
+            childList.forEach { walk(it, effectiveTime, effectiveRarity, effectiveVanished) }
         }
 
         val root = byId[DAY_ROOT_ID] ?: return items
         walk(
             root.copy(
+                kind = NodeKind.TASK_FOLDER,
                 explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: 7 * 60,
                 explicitRarity = root.explicitRarity ?: TaskRarity.RARE,
+                explicitVanished = root.explicitVanished ?: false,
             ),
             root.explicitScheduledTimeMinutes ?: 7 * 60,
             root.explicitRarity ?: TaskRarity.RARE,
+            root.explicitVanished ?: false,
         )
         val deleted = items.filter { it.deleted }
         return result + deleted
@@ -261,7 +275,7 @@ object TaskTree {
             val siblingComparator = if (parent?.kind == NodeKind.ROTATING_FOLDER) rotationSlotSort() else timelineSort()
             byParent[parentId].orEmpty().sortedWith(siblingComparator).forEach { item ->
                 val children = byParent[item.id].orEmpty()
-                val isLeafTask = item.kind == NodeKind.TASK && children.isEmpty()
+                val isLeafTask = item.kind == NodeKind.TASK
                 if (item.isExpanded || forceExpanded) {
                     walk(item.id, depth + 1)
                 }
@@ -302,12 +316,12 @@ object TaskTree {
         val active = items.filter { !it.deleted }
         val childIds = active.groupBy { it.parentId }
         return sortedByUrgency(
-            active.filter { it.kind == NodeKind.TASK && childIds[it.id].isNullOrEmpty() && it.id != DAY_ROOT_ID },
+            active.filter { it.kind == NodeKind.TASK && it.id != DAY_ROOT_ID },
         )
     }
 
     /**
-     * Task-folders (a TASK with children) only ever expose the single most-urgent leaf beneath
+     * Task-folders only ever expose the single most-urgent leaf beneath
      * them; plain FOLDERs pass every child's resolution through independently. Recomputed fresh
      * each call, never a persisted/rotating index.
      */
@@ -324,16 +338,18 @@ object TaskTree {
         fun collectRepresentatives(nodes: List<TodoItem>): List<TodoItem> = nodes.flatMap { child ->
             val childKids = children[child.id].orEmpty()
             when {
-                childKids.isEmpty() -> if (child.kind == NodeKind.TASK) listOf(child) else emptyList()
+                child.kind == NodeKind.TASK -> listOf(child)
+                childKids.isEmpty() -> emptyList()
                 child.kind == NodeKind.FOLDER -> collectRepresentatives(childKids)
                 else -> listOfNotNull(singleRepresentative(child))
             }
         }
 
-        // Resolves a task-folder (TASK with children) to the single most-urgent leaf beneath it.
+        // Resolves a task-folder to the single most-urgent leaf beneath it.
         singleRepresentative = fun(item: TodoItem): TodoItem? {
+            if (item.kind == NodeKind.TASK) return item
             val kids = children[item.id].orEmpty()
-            if (kids.isEmpty()) return if (item.kind == NodeKind.TASK) item else null
+            if (kids.isEmpty()) return null
             return sortedByUrgency(collectRepresentatives(kids)).firstOrNull()
         }
 
@@ -354,8 +370,9 @@ object TaskTree {
         val byId = active.associateBy { it.id }
 
         fun resolveWithPath(item: TodoItem): List<TodoItem>? {
+            if (item.kind == NodeKind.TASK) return listOf(item)
             val kids = children[item.id].orEmpty()
-            if (kids.isEmpty()) return if (item.kind == NodeKind.TASK) listOf(item) else null
+            if (kids.isEmpty()) return null
             val childPaths = kids.mapNotNull { resolveWithPath(it) }
             val best = childPaths.minWithOrNull(compareBy<List<TodoItem>> { it.last().nextDueAt ?: Long.MAX_VALUE }
                 .thenByDescending { it.last().effectiveRarity.weight }) ?: return null
@@ -372,8 +389,7 @@ object TaskTree {
         val children = active.groupBy { it.parentId }
 
         fun containsLeaf(parentId: String): Boolean = children[parentId].orEmpty().any { child ->
-            val childHasChildren = !children[child.id].isNullOrEmpty()
-            (child.kind == NodeKind.TASK && !childHasChildren) || (childHasChildren && containsLeaf(child.id))
+            child.kind == NodeKind.TASK || containsLeaf(child.id)
         }
 
         return containsLeaf(rootId)
@@ -427,6 +443,26 @@ object TaskTree {
             }
         }
         return result
+    }
+
+    /**
+     * Resolves one leaf occurrence consistently for every client. Rotation resolution must see
+     * the completed leaf before an effectively vanished task is removed.
+     */
+    fun resolveLeafOutcome(items: List<TodoItem>, leafId: String, now: Long): List<TodoItem> {
+        val current = items.firstOrNull { it.id == leafId && !it.deleted } ?: return items
+        val nextDue = current.nextDueAt?.let {
+            RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
+        } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now)
+        val withOutcome = items.map {
+            if (it.id == leafId) current.copy(nextDueAt = nextDue, lastOutcomeAt = now, updatedAt = now) else it
+        }
+        val afterRotators = advanceResolvedRotators(withOutcome, leafId, now)
+        return if (current.effectiveVanished) {
+            afterRotators.map { if (it.id == leafId) it.copy(deleted = true, updatedAt = now) else it }
+        } else {
+            afterRotators
+        }
     }
 
     fun pathToRoot(items: List<TodoItem>, id: String): List<TodoItem> {

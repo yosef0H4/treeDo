@@ -47,11 +47,16 @@ internal sealed interface InputMode {
         val timeout: String,
         val hasTimeout: Boolean,
         val rarity: TaskRarity?,
+        /** null inherits the parent value; Day always carries an explicit value. */
+        val explicitVanished: Boolean?,
+        val hasChildren: Boolean = false,
         val rotationChildren: List<RotationChildUi> = emptyList(),
         val rotationChildId: String? = null,
         val selectedField: EditorField = EditorField.Title,
         val fieldEditing: Boolean = false,
     ) : InputMode
+    /** The only path that permits a populated container to become an actionable task. */
+    data class ConfirmingTaskConversion(val editing: EditingItem) : InputMode
     data class EditingSettings(
         val rankTargetMmr: String,
         val selectedField: SettingsField = SettingsField.RankTarget,
@@ -63,7 +68,7 @@ internal sealed interface InputMode {
     ) : InputMode
 }
 
-internal enum class EditorField { Title, Kind, Rotation, Timeout, Rarity, Save, Delete }
+internal enum class EditorField { Title, Kind, Rotation, Timeout, Rarity, Vanished, Save, Delete }
 internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
@@ -154,14 +159,14 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             },
             onToggleExpand = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.toggleExpanded(it.id) } },
             onSync = viewModel::sync,
-            onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity, rotationChildId ->
+            onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity, explicitVanished, rotationChildId, deleteChildren ->
                 val explicitTime = if (hasTimeout) parseTimeout(timeout)?.let { (h, m) -> h * 60 + m } else null
                 if (hasTimeout && explicitTime == null) return@onTodoKeyEvent
                 if (item == null) {
                     val inheritedIcon = editorItems.firstOrNull { it.item.id == parentId }?.item?.icon ?: DEFAULT_ICON
-                    viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, inheritedIcon, explicitTime, rarity)
+                    viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, inheritedIcon, explicitTime, rarity, explicitVanished)
                 }
-                else viewModel.updateItem(item, title, kind, item.icon, explicitTime, rarity)
+                else viewModel.updateItem(item, title, kind, item.icon, explicitTime, rarity, explicitVanished, deleteChildren)
                 if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
                     viewModel.setRotationChild(item.id, rotationChildId)
                 }
@@ -186,6 +191,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         timeout = "7:00am",
                         hasTimeout = false,
                         rarity = null,
+                        explicitVanished = null,
                     )
                 }
             },
@@ -199,6 +205,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         timeout = row.explicitScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: "7:00am",
                         hasTimeout = row.id == DAY_ROOT_ID || row.explicitScheduledTimeMinutes != null,
                         rarity = row.explicitRarity,
+                        explicitVanished = if (row.id == DAY_ROOT_ID) row.explicitVanished ?: false else row.explicitVanished,
+                        hasChildren = editorItems.getOrNull(selectedIndex)?.canExpand == true,
                         rotationChildren = editorItems.getOrNull(selectedIndex)?.rotationChildOptions.orEmpty(),
                         rotationChildId = editorItems.getOrNull(selectedIndex)?.selectedRotationChildId,
                     )
@@ -241,6 +249,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
 
         when (val currentMode = mode) {
             is InputMode.EditingItem -> renderEditorForm(currentMode)
+            is InputMode.ConfirmingTaskConversion -> renderTaskConversionWarning(currentMode.editing)
             is InputMode.EditingSettings -> {
                 Text("Settings", textStyle = TextStyle.Bold, color = HeaderColor)
                 Text(
@@ -262,7 +271,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     mainItems.forEachIndexed { index, row ->
                         val action = pendingMainAction?.takeIf { it.itemId == row.item.id }
                         Text(
-                            "${if (index == selectedIndex) "> " else "  "}${row.item.title}  ${action?.let { if (it.succeeded) "completed" else "skipped" } ?: "${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}"}",
+                            "${if (index == selectedIndex) "> " else "  "}${row.item.title}${if (row.item.effectiveVanished) " ☄" else ""}  ${action?.let { if (it.succeeded) "completed" else "skipped" } ?: "${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}"}",
                             textStyle = TextStyle.Unspecified,
                             color = rarityColor(row.rarityToken),
                         )
@@ -284,13 +293,13 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         val nodeType = when {
                             row.item.kind == NodeKind.ROTATING_FOLDER -> "R"
                             row.item.kind == NodeKind.FOLDER -> "F"
-                            row.item.kind == NodeKind.TASK && !row.isLeafTask -> "TF"
+                            row.item.kind == NodeKind.TASK_FOLDER -> "TF"
                             else -> "T"
                         }
                         val completed = if (row.isCompleted) "✓ " else ""
                         Row {
                             Text(
-                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph $completed${row.item.title} [$nodeType]$rotationSlot$annotation  ${RecurringTaskScheduler.formatEditorTime(if (row.item.kind == NodeKind.ROTATING_FOLDER) row.currentDescendantScheduledTimeMinutes ?: row.item.effectiveScheduledTimeMinutes else row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
+                                "${if (index == selectedIndex) "> " else "  "}$indent$glyph $completed${row.item.title}${if (row.item.effectiveVanished) " ☄" else ""} [$nodeType]$rotationSlot$annotation  ${RecurringTaskScheduler.formatEditorTime(if (row.item.kind == NodeKind.ROTATING_FOLDER) row.currentDescendantScheduledTimeMinutes ?: row.item.effectiveScheduledTimeMinutes else row.item.effectiveScheduledTimeMinutes)}  ${row.basePoints}pts  ${row.rarityLabel}",
                                 textStyle = TextStyle.Unspecified,
                                 color = if (row.isCompleted) HelpColor else rarityColor(row.rarityToken),
                             )
@@ -309,7 +318,9 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
         Spacer(Modifier.height(1))
         when (val current = mode) {
             is InputMode.EditingItem -> {
-                val prompt = if (current.fieldEditing && current.selectedField == EditorField.Rarity) {
+                val prompt = if (current.fieldEditing && current.selectedField == EditorField.Vanished) {
+                    "← Repeat  → Vanished  press selected choice again to inherit  Enter done  ↑/↓ leave field"
+                } else if (current.fieldEditing && current.selectedField == EditorField.Rarity) {
                     "→ next rarity  ← previous rarity  Enter done  ↑/↓ leave field"
                 } else if (current.fieldEditing) {
                     "Type text  Enter done  ↑/↓ leave field"
@@ -318,6 +329,11 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 }
                 Text(prompt, color = HelpColor, textStyle = TextStyle.Italic)
             }
+            is InputMode.ConfirmingTaskConversion -> Text(
+                "Enter deletes all children and converts  Esc returns to editing",
+                color = WarningColor,
+                textStyle = TextStyle.Italic,
+            )
             is InputMode.EditingSettings -> Text(
                 if (current.editing) "Digits only  Enter done  Esc cancels" else "↑/↓ select  Enter choose  Esc cancels",
                 color = HelpColor,
@@ -330,7 +346,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             )
             InputMode.Browsing -> Text(
                 if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync  q quit"
-                else "↑/k ↓/j select  Enter open folder/edit leaf  e edit  Esc back  Home root  a add child  x expand  m switch  q quit",
+                else "↑/k ↓/j select  Enter open folder/edit task  e edit  Esc back  Home root  a add child (containers)  x expand  m switch  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )
@@ -344,7 +360,10 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
     val isRoot = editing.item?.id == DAY_ROOT_ID
     Text(if (editing.item == null) "Add item" else "Edit item", textStyle = TextStyle.Bold, color = HeaderColor)
     Text("title: ${editing.title}", textStyle = if (editing.selectedField == EditorField.Title) TextStyle.Invert else TextStyle.Unspecified)
-    Text("kind: ${editing.kind.name.lowercase()}", textStyle = if (editing.selectedField == EditorField.Kind) TextStyle.Invert else TextStyle.Unspecified)
+    Text(
+        "kind: ${editing.kind.name.lowercase().replace('_', ' ')}",
+        textStyle = if (editing.selectedField == EditorField.Kind) TextStyle.Invert else TextStyle.Unspecified,
+    )
     if (editing.kind == NodeKind.ROTATING_FOLDER) {
         val selected = editing.rotationChildren.firstOrNull { it.id == editing.rotationChildId }?.title
         Text(
@@ -365,10 +384,31 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
         }
         if (!isRoot && editing.rarity == null) Text(" none", color = AccentColor)
     }
+    Row {
+        Text("vanished: ", textStyle = if (editing.selectedField == EditorField.Vanished) TextStyle.Invert else TextStyle.Unspecified)
+        val repeatSelected = editing.explicitVanished == false
+        val vanishedSelected = editing.explicitVanished == true
+        if (repeatSelected) Text("[", color = AccentColor)
+        Text("Repeat")
+        if (repeatSelected) Text("]", color = AccentColor)
+        Text(" ")
+        if (vanishedSelected) Text("[", color = AccentColor)
+        Text("Vanished")
+        if (vanishedSelected) Text("]", color = AccentColor)
+        if (!isRoot && editing.explicitVanished == null) Text(" inherited", color = AccentColor)
+    }
     Text("save", textStyle = if (editing.selectedField == EditorField.Save) TextStyle.Invert else TextStyle.Unspecified)
     if (!isRoot && editing.item != null) {
         Text("delete", textStyle = if (editing.selectedField == EditorField.Delete) TextStyle.Invert else TextStyle.Unspecified, color = ErrorColor)
     }
+}
+
+@Composable
+private fun renderTaskConversionWarning(editing: InputMode.EditingItem) {
+    Text("Convert to task?", textStyle = TextStyle.Bold, color = WarningColor)
+    Text("${editing.title} has children.", color = WarningColor)
+    Text("Converting it to a task will permanently delete every child beneath it.", color = WarningColor)
+    Text("Enter confirm  Esc cancel", color = HelpColor)
 }
 
 internal fun parseTimeout(raw: String): Pair<Int, Int>? {
