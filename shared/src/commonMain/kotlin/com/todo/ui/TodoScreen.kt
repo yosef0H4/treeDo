@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
@@ -88,6 +90,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -216,8 +219,8 @@ fun TodoScreen(
                         onToggleMode = onToggleMode,
                         onSettings = { activeSheet = RailSheet.Settings },
                         onToggleExpanded = onToggleExpanded,
-                        onAddChild = { parentId ->
-                            activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", DEFAULT_ICON, NodeKind.TASK, null, null))
+                        onAddChild = { parent ->
+                            activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, NodeKind.TASK, null, null))
                         },
                         onEdit = { row ->
                             val item = row.item
@@ -343,7 +346,7 @@ private fun RailEditorWorldPager(
     onToggleMode: () -> Unit,
     onSettings: () -> Unit,
     onToggleExpanded: (String) -> Unit,
-    onAddChild: (String) -> Unit,
+    onAddChild: (EditorTaskUi) -> Unit,
     onEdit: (EditorTaskUi) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     serif: FontFamily,
@@ -452,7 +455,7 @@ private fun EditorWorldPage(
     onBackWorld: (() -> Unit)?,
     onHomeWorld: (() -> Unit)?,
     onToggleExpanded: (String) -> Unit,
-    onAddChild: (String) -> Unit,
+    onAddChild: (EditorTaskUi) -> Unit,
     onEdit: (EditorTaskUi) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     onForwardDrag: (String, Float) -> Unit,
@@ -676,7 +679,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                     .background(RailColors.node),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(row.item.icon, fontSize = 21.sp)
+                Text(row.item.icon, color = RailColors.text, fontSize = 21.sp)
             }
         }
     }
@@ -783,7 +786,7 @@ internal fun buildConnectorMap(
 private fun RailEditorTree(
     uiState: UiState,
     onToggleExpanded: (String) -> Unit,
-    onAddChild: (String) -> Unit,
+    onAddChild: (EditorTaskUi) -> Unit,
     onEdit: (EditorTaskUi) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     onForwardDrag: (String, Float) -> Unit,
@@ -908,7 +911,7 @@ private fun RailEditorTree(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (row.isCompleted) Icon(Icons.Default.Check, "Completed", tint = RailColors.green, modifier = Modifier.size(20.dp))
-                            else Text(row.item.icon, fontSize = iconFontSize)
+                            else Text(row.item.icon, color = RailColors.text, fontSize = iconFontSize)
                         }
                     }
                 }
@@ -1010,7 +1013,7 @@ private fun RailEditorTree(
                             modifier = Modifier.size(48.dp),
                         ) { Icon(Icons.Default.KeyboardArrowDown, "Move rotation slot ${row.item.title} down", tint = RailColors.dim) }
                     }
-                    IconButton(onClick = { onAddChild(row.item.id) }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { onAddChild(row) }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { onEdit(row) }, modifier = Modifier.size(48.dp)) {
@@ -1190,12 +1193,25 @@ private fun RailEditSheet(
 
 @Composable
 private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValueChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+    var text by remember(label, value) { mutableStateOf(value.toString().padStart(2, '0')) }
+    val parsed = text.toIntOrNull()
+    val isValid = parsed != null && parsed in min..max
+    fun commit() {
+        if (isValid) onValueChange(parsed!!)
+        else text = value.toString().padStart(2, '0')
+    }
     OutlinedTextField(
-        value = value.toString().padStart(2, '0'),
-        onValueChange = { raw -> raw.toIntOrNull()?.takeIf { it in min..max }?.let(onValueChange) },
+        value = text,
+        onValueChange = { raw ->
+            // Keep partial input local so users can erase and replace a value naturally.
+            text = raw.filter(Char::isDigit).take(2)
+            text.toIntOrNull()?.takeIf { it in min..max }?.let(onValueChange)
+        },
         label = { Text(label) },
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { if (!it.isFocused) commit() },
         singleLine = true,
+        isError = text.isNotEmpty() && !isValid,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         colors = railFieldColors(),
     )
 }

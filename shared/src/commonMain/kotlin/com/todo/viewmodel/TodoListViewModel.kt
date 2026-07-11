@@ -209,12 +209,13 @@ class TodoListViewModel(
         }
     }
 
-    fun addItem(parentId: String, kind: NodeKind, title: String, icon: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
-        if (title.isBlank() || icon.isBlank()) return
+    fun addItem(parentId: String, kind: NodeKind, title: String, icon: String?, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
+        if (title.isBlank() || icon?.isBlank() == true) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
             val current = TaskTree.ensureDayRoot(repo.getAllItems(), now)
             val parent = current.firstOrNull { it.id == parentId } ?: return@launch
+            val resolvedIcon = icon ?: parent.icon
             val resolvedTime = explicitScheduledTimeMinutes ?: parent.effectiveScheduledTimeMinutes
             val resolvedRarity = explicitRarity ?: parent.effectiveRarity
             val nextPosition = if (parent.kind == NodeKind.ROTATING_FOLDER) {
@@ -229,7 +230,7 @@ class TodoListViewModel(
                     id = uuid4().toString(),
                     parentId = parentId,
                     title = title.trim(),
-                    icon = icon.trim(),
+                    icon = resolvedIcon.trim(),
                     kind = kind,
                     explicitScheduledTimeMinutes = explicitScheduledTimeMinutes,
                     effectiveScheduledTimeMinutes = resolvedTime,

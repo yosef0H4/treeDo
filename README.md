@@ -79,7 +79,7 @@ Compose phone UI with:
 
 - main screen limited to the 4 most urgent tasks
 - tree editor with a fixed day root, folders, and nested tasks
-- native time picker using AM/PM
+- custom in-app hour/minute selector with AM/PM controls
 - rarity selection
 - rank progress header
 - settings dialog for rank target MMR
