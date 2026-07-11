@@ -53,7 +53,12 @@ INSERT INTO TodoItem VALUES
 ('folder-reference', 'day-root', 'Reference folder', '📁', 'FOLDER', NULL, 420, NULL, NULL, 'RARE', -2, NULL, NULL, NULL, NULL, NULL, 0, 0, $NOW_MS, $NOW_MS, NULL),
 ('rotation-workout', 'day-root', 'Workout rotation', '🔄', 'ROTATING_FOLDER', 1020, 1020, NULL, 'RARE', 'RARE', -1, 'rotation-legs', $NOW_MS, NULL, NULL, NULL, 1, 0, $NOW_MS, $NOW_MS, NULL),
 ('rotation-legs', 'rotation-workout', 'Leg day', '🦵', 'TASK', 1030, 1030, $((NOW_MS + 12 * 60 * 60 * 1000)), 'EPIC', 'EPIC', 0, NULL, NULL, NULL, NULL, NULL, 0, 0, $NOW_MS, $NOW_MS, NULL),
-('rotation-arms', 'rotation-workout', 'Arm day', '💪', 'TASK', 1040, 1040, $((NOW_MS + 13 * 60 * 60 * 1000)), 'RARE', 'RARE', 1, NULL, NULL, NULL, NULL, NULL, 0, 0, $NOW_MS, $NOW_MS, NULL);
+('rotation-arms', 'rotation-workout', 'Arm day', '💪', 'TASK', 1040, 1040, $((NOW_MS + 13 * 60 * 60 * 1000)), 'RARE', 'RARE', 1, NULL, NULL, NULL, NULL, NULL, 0, 0, $NOW_MS, $NOW_MS, NULL),
+-- Keep this branch last in the editor timeline.  Its three folder rows sit directly
+-- above Day at the fixed E2E window size, making page-swipe coordinates deterministic.
+('e2e-world', 'day-root', 'E2E world', '🗂️', 'FOLDER', 1430, 1430, NULL, 'RARE', 'RARE', 99, NULL, NULL, NULL, NULL, NULL, 1, 0, $NOW_MS, $NOW_MS, NULL),
+('e2e-world-nested', 'e2e-world', 'E2E nested', '📁', 'FOLDER', 1431, 1431, NULL, 'RARE', 'RARE', 0, NULL, NULL, NULL, NULL, NULL, 1, 0, $NOW_MS, $NOW_MS, NULL),
+('e2e-world-leaf', 'e2e-world-nested', 'E2E leaf', '📌', 'TASK', 1432, 1432, $((NOW_MS + 16 * 60 * 60 * 1000)), 'RARE', 'RARE', 0, NULL, NULL, NULL, NULL, NULL, 0, 0, $NOW_MS, $NOW_MS, NULL);
 
 INSERT INTO SyncMeta(key, value) VALUES
 ('profile_rank', 'BRONZE'),

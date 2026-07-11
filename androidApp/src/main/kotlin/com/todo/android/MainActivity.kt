@@ -4,6 +4,7 @@ import android.app.TimePickerDialog
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +29,10 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
+    BackHandler(enabled = uiState.focusedEditorRootId != null) {
+        viewModel.backFocusedEditorRoot()
+    }
+
     TodoScreen(
         uiState = uiState,
         config = TodoPlatformUiConfig(
@@ -49,6 +54,7 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
         onMoveItem = viewModel::moveItem,
         onSetRotationChild = viewModel::setRotationChild,
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
+        onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
         openTimePicker = { currentMinutes, onSelected ->
             val initialHour = currentMinutes / 60
             val initialMinute = currentMinutes % 60

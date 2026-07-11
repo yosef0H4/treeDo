@@ -153,8 +153,8 @@ Or use the wrapper that rebuilds and launches the current TUI in the same termin
 
 Keys:
 
-- main screen: `↑`/`k` and `↓`/`j` move, `Enter` success, `f` skip, `g` settings, `e` editor/main switch, `s` sync, `q` quit
-- editor screen: `a` add child, `Enter` edit selected row, `x` expand/collapse, `g` settings
+- main screen: `↑`/`k` and `↓`/`j` move, `Enter` success, `f` skip, `g` settings, `e` editor, `m` switch screens, `s` sync, `q` quit
+- editor screen: `Enter` opens a selected folder (or edits a leaf), `e` edits any selected row, `Esc` goes back one focused-folder level, `Home` returns to the base tree, `a` adds a child, `x` expands/collapses, `[`/`]` reorder rotation slots, `m` switches screens, `g` opens settings
 - editor form: `↑`/`↓` switch fields, `Enter` toggles field editing, timeout accepts `h:mmam`, `h:mmpm`, or `HH:mm`
 - tree rows are nested under a fixed day root and only leaf tasks appear on the main screen
 

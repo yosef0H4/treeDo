@@ -246,28 +246,52 @@ object TaskTree {
         return result + deleted
     }
 
-    fun visibleEditorRows(items: List<TodoItem>): List<TreeNodeRow> {
+    /**
+     * Rows for the editor, optionally rooted at a folder-like node. A focused root is
+     * always traversed for this projection without changing its persisted expansion.
+     */
+    fun visibleEditorRows(items: List<TodoItem>, focusedRootId: String? = null): List<TreeNodeRow> {
         val active = items.filter { !it.deleted }
         val byParent = active.groupBy { it.parentId }
         val byId = active.associateBy { it.id }
         val rows = mutableListOf<TreeNodeRow>()
 
-        fun walk(parentId: String?, depth: Int) {
+        fun walk(parentId: String?, depth: Int, forceExpanded: Boolean = false) {
             val parent = parentId?.let(byId::get)
             val siblingComparator = if (parent?.kind == NodeKind.ROTATING_FOLDER) rotationSlotSort() else timelineSort()
             byParent[parentId].orEmpty().sortedWith(siblingComparator).forEach { item ->
                 val children = byParent[item.id].orEmpty()
                 val isLeafTask = item.kind == NodeKind.TASK && children.isEmpty()
-                if (item.isExpanded) {
+                if (item.isExpanded || forceExpanded) {
                     walk(item.id, depth + 1)
                 }
                 rows += TreeNodeRow(item = item, depth = depth, isLeafTask = isLeafTask, canExpand = children.isNotEmpty())
             }
         }
 
-        walk(null, 0)
+        val focusedRoot = focusedRootId?.let(byId::get)?.takeIf { candidate ->
+            candidate.id != DAY_ROOT_ID && byParent[candidate.id].orEmpty().isNotEmpty()
+        }
+        if (focusedRoot == null) {
+            walk(null, 0)
+        } else {
+            // Render children first to retain the editor's bottom-up tree ordering, then root.
+            walk(focusedRoot.id, 1)
+            rows += TreeNodeRow(
+                item = focusedRoot,
+                depth = 0,
+                isLeafTask = false,
+                canExpand = true,
+            )
+        }
         return rows
     }
+
+    fun validFocusedEditorRootId(items: List<TodoItem>, candidateId: String?): String? =
+        candidateId?.takeIf { id ->
+            val active = items.filterNot { it.deleted }
+            id != DAY_ROOT_ID && active.any { it.id == id } && active.any { it.parentId == id }
+        }
 
     private val URGENCY_COMPARATOR: Comparator<TodoItem> =
         compareBy<TodoItem> { it.nextDueAt ?: Long.MAX_VALUE }.thenByDescending { it.effectiveRarity.weight }

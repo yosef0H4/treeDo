@@ -1,6 +1,7 @@
 package com.todo.tui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +67,7 @@ internal enum class EditorField { Title, Kind, Rotation, Timeout, Rarity, Save, 
 internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
+private data class TuiWorld(val id: String, val title: String)
 
 private fun rankGlyph(rank: com.todo.model.Rank): String = when (rank) {
     com.todo.model.Rank.BRONZE -> "○"
@@ -83,10 +85,26 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
     var selectedIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf<InputMode>(InputMode.Browsing) }
     var pendingMainAction by remember { mutableStateOf<PendingMainAction?>(null) }
+    var worldStack by remember { mutableStateOf(emptyList<TuiWorld>()) }
+    var selectedItemId by remember { mutableStateOf<String?>(null) }
     val actionScope = rememberCoroutineScope()
     val mainItems = uiState.mainItems
     val editorItems = uiState.editorItems
     val currentSize = if (uiState.mode == ScreenMode.MAIN) mainItems.size else editorItems.size
+    LaunchedEffect(uiState.focusedEditorRootId) {
+        val activeRoot = uiState.focusedEditorRootId
+        worldStack = when {
+            activeRoot == null -> emptyList()
+            else -> worldStack.indexOfFirst { it.id == activeRoot }.takeIf { it >= 0 }
+                ?.let { worldStack.take(it + 1) }
+                ?: worldStack
+        }
+    }
+    LaunchedEffect(editorItems, selectedItemId) {
+        selectedItemId?.let { id ->
+            editorItems.indexOfFirst { it.item.id == id }.takeIf { it >= 0 }?.let { selectedIndex = it }
+        }
+    }
     if (selectedIndex > currentSize - 1) selectedIndex = (currentSize - 1).coerceAtLeast(0)
 
     Column(
@@ -95,8 +113,12 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             screenMode = uiState.mode,
             selectedMainItem = mainItems.getOrNull(selectedIndex)?.item,
             selectedEditorItem = editorItems.getOrNull(selectedIndex)?.item,
+            selectedEditorCanOpen = editorItems.getOrNull(selectedIndex)?.canExpand == true,
             onModeChange = { mode = it },
-            onMove = { delta -> selectedIndex = (selectedIndex + delta).coerceIn(0, (currentSize - 1).coerceAtLeast(0)) },
+            onMove = { delta ->
+                selectedIndex = (selectedIndex + delta).coerceIn(0, (currentSize - 1).coerceAtLeast(0))
+                if (uiState.mode == ScreenMode.EDITOR) selectedItemId = editorItems.getOrNull(selectedIndex)?.item?.id
+            },
             onSuccess = {
                 mainItems.getOrNull(selectedIndex)?.item?.let { item ->
                     if (pendingMainAction == null) {
@@ -121,7 +143,15 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     }
                 }
             },
-            onDelete = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.deleteItem(it.id) } },
+            onDelete = {
+                editorItems.getOrNull(selectedIndex)?.item?.let { item ->
+                    if (item.id == worldStack.lastOrNull()?.id) {
+                        worldStack = worldStack.dropLast(1)
+                        viewModel.setFocusedEditorRoot(worldStack.lastOrNull()?.id)
+                    }
+                    viewModel.deleteItem(item.id)
+                }
+            },
             onToggleExpand = { editorItems.getOrNull(selectedIndex)?.item?.let { viewModel.toggleExpanded(it.id) } },
             onSync = viewModel::sync,
             onSubmitEditor = { parentId, item, title, kind, timeout, hasTimeout, rarity, rotationChildId ->
@@ -178,6 +208,26 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     }
                 }
             },
+            editorWorldOpen = worldStack.isNotEmpty(),
+            onOpenWorld = {
+                editorItems.getOrNull(selectedIndex)?.takeIf { it.canExpand }?.let { row ->
+                    worldStack = worldStack + TuiWorld(row.item.id, row.item.title)
+                    selectedItemId = row.item.id
+                    viewModel.setFocusedEditorRoot(row.item.id)
+                }
+            },
+            onBackWorld = {
+                worldStack.lastOrNull()?.let { exited ->
+                    worldStack = worldStack.dropLast(1)
+                    selectedItemId = exited.id
+                    viewModel.setFocusedEditorRoot(worldStack.lastOrNull()?.id)
+                }
+            },
+            onHomeWorld = {
+                selectedItemId = worldStack.lastOrNull()?.id
+                worldStack = emptyList()
+                viewModel.setFocusedEditorRoot(null)
+            },
         ),
     ) {
         Text("Todo TUI", textStyle = TextStyle.Bold, color = HeaderColor)
@@ -215,6 +265,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         )
                     }
                 } else {
+                    if (worldStack.isNotEmpty()) Text("Location: Day / ${worldStack.joinToString(" / ") { it.title }}", color = HelpColor)
                     editorItems.forEachIndexed { index, row ->
                         val indent = "  ".repeat(row.depth)
                         val glyph = when {
@@ -276,7 +327,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             )
             InputMode.Browsing -> Text(
                 if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync  q quit"
-                else "↑/k ↓/j select  [/ ] reorder rotation slot  Enter edit  a add child  x expand  e switch  g settings  s sync  q quit",
+                else "↑/k ↓/j select  Enter open folder/edit leaf  e edit  Esc back  Home root  a add child  x expand  m switch  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )

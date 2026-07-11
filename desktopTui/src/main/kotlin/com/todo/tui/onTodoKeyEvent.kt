@@ -12,6 +12,7 @@ import kotlin.system.exitProcess
 
 private val Enter = KeyEvent("Enter")
 private val Escape = KeyEvent("Escape")
+private val Home = KeyEvent("Home")
 private val Backspace = KeyEvent("Backspace")
 private val ArrowUp = KeyEvent("ArrowUp")
 private val k = KeyEvent("k")
@@ -23,6 +24,7 @@ private val a = KeyEvent("a")
 private val s = KeyEvent("s")
 private val q = KeyEvent("q")
 private val e = KeyEvent("e")
+private val m = KeyEvent("m")
 private val f = KeyEvent("f")
 private val g = KeyEvent("g")
 private val x = KeyEvent("x")
@@ -34,6 +36,7 @@ internal fun Modifier.onTodoKeyEvent(
     screenMode: ScreenMode,
     selectedMainItem: TodoItem?,
     selectedEditorItem: TodoItem?,
+    selectedEditorCanOpen: Boolean,
     onModeChange: (InputMode) -> Unit,
     onMove: (delta: Int) -> Unit,
     onSuccess: () -> Unit,
@@ -48,13 +51,19 @@ internal fun Modifier.onTodoKeyEvent(
     onCreateChild: () -> Unit,
     onEditSelected: () -> Unit,
     onMoveItem: (delta: Int) -> Unit,
+    editorWorldOpen: Boolean,
+    onOpenWorld: () -> Unit,
+    onBackWorld: () -> Unit,
+    onHomeWorld: () -> Unit,
 ): Modifier = onKeyEvent { event ->
     when (mode) {
         is InputMode.Browsing -> when (event) {
             ArrowUp, k -> onMove(-1)
             ArrowDown, j -> onMove(1)
             Enter -> {
-                if (screenMode == ScreenMode.MAIN) onSuccess() else onEditSelected()
+                if (screenMode == ScreenMode.MAIN) onSuccess()
+                else if (selectedEditorCanOpen) onOpenWorld()
+                else onEditSelected()
             }
             f -> if (screenMode == ScreenMode.MAIN) onFail() else return@onKeyEvent false
             g -> onOpenSettings()
@@ -63,8 +72,11 @@ internal fun Modifier.onTodoKeyEvent(
             x -> if (screenMode == ScreenMode.EDITOR) onToggleExpand() else return@onKeyEvent false
             moveUp -> if (screenMode == ScreenMode.EDITOR) onMoveItem(-1) else return@onKeyEvent false
             moveDown -> if (screenMode == ScreenMode.EDITOR) onMoveItem(1) else return@onKeyEvent false
-            e -> onToggleScreen()
-            q, Escape -> exitProcess(0)
+            e -> if (screenMode == ScreenMode.EDITOR) onEditSelected() else onToggleScreen()
+            m -> onToggleScreen()
+            Home -> if (screenMode == ScreenMode.EDITOR && editorWorldOpen) onHomeWorld() else return@onKeyEvent false
+            Escape -> if (screenMode == ScreenMode.EDITOR && editorWorldOpen) onBackWorld() else exitProcess(0)
+            q -> exitProcess(0)
             else -> return@onKeyEvent false
         }
         is InputMode.EditingItem -> when (event) {

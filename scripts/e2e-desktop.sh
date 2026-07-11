@@ -189,9 +189,126 @@ capture_swipe_result() {
   trap - EXIT INT TERM
 }
 
+capture_editor_world_navigation() {
+  # This is deliberately a single app session: the intermediate captures exercise the
+  # interactive state machine, rather than merely showing independent final screens.
+  setsid sh -c "
+    cd '$ROOT_DIR'
+    TODO_DESKTOP_DB_PATH='$DB_PATH' TODO_DESKTOP_START_MODE=editor ./gradlew :desktopApp:run >'$LOG_PATH' 2>&1
+  " &
+  APP_PID=$!
+
+  cleanup() {
+    kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
+  }
+  trap cleanup EXIT INT TERM
+
+  WINDOW_ID=""
+  for _ in $(seq 1 120); do
+    WINDOW_ID="$(xdotool search --class 'com-todo-desktop-MainKt' 2>/dev/null | tail -n 1 || true)"
+    [ -n "$WINDOW_ID" ] && break
+    sleep 1
+  done
+  [ -n "$WINDOW_ID" ] || { echo "Todo window did not appear for folder-world test"; exit 1; }
+
+  for _ in $(seq 1 20); do
+    xdotool windowraise "$WINDOW_ID" >/dev/null 2>&1 || true
+    xdotool windowfocus "$WINDOW_ID" >/dev/null 2>&1 || true
+    [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$WINDOW_ID" ] && break
+    sleep 0.1
+  done
+  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "Todo window did not receive focus for folder-world test"; exit 1; }
+  xdotool windowsize "$WINDOW_ID" 1000 1100 >/dev/null 2>&1 || true
+  xdotool windowmove "$WINDOW_ID" 0 0 >/dev/null 2>&1 || true
+  sleep 2
+
+  world_before="${ARTIFACT_DIR}/desktop-editor-world-base.png"
+  if [ "$CAPTURE_TOOL" = "import" ]; then
+    import -window "$WINDOW_ID" "$world_before"
+    rendered_size="$(convert "$world_before" -trim -format '%w %h' info:)"
+    set -- $rendered_size
+    rendered_width="$1"
+    rendered_height="$2"
+  else
+    grim "$world_before"
+    # The project CI image uses ImageMagick. Keep an explicit fallback for local grim-only runs.
+    rendered_width=800
+    rendered_height=600
+  fi
+
+  # seed-e2e-db keeps E2E world, E2E nested, E2E leaf, then Day as the final
+  # bottom-up rows. These centers leave clear space around the row controls.
+  world_y=$((rendered_height - 140))
+  nested_y=$((rendered_height - 215))
+  body_x=$((rendered_width / 2))
+  forward_end_x=$((rendered_width / 10))
+  back_start_x=$((rendered_width / 10))
+  back_end_x=$((rendered_width - rendered_width / 10))
+
+  capture_window() {
+    if [ "$CAPTURE_TOOL" = "import" ]; then
+      import -window "$WINDOW_ID" "$1"
+    else
+      grim "$1"
+    fi
+  }
+
+  drag_forward_to_midpoint() {
+    xdotool mousemove --window "$WINDOW_ID" "$body_x" "$1"
+    xdotool mousedown 1
+    xdotool mousemove --window "$WINDOW_ID" "$((body_x - (body_x - forward_end_x) * 3 / 5))" "$1"
+    sleep 0.25
+  }
+
+  drag_back_to_midpoint() {
+    xdotool mousemove --window "$WINDOW_ID" "$back_start_x" "$1"
+    xdotool mousedown 1
+    xdotool mousemove --window "$WINDOW_ID" "$((back_start_x + (back_end_x - back_start_x) * 3 / 5))" "$1"
+    sleep 0.25
+  }
+
+  # Forward: capture the live page transition before release, then the committed folder world.
+  drag_forward_to_midpoint "$world_y"
+  capture_window "${ARTIFACT_DIR}/desktop-editor-world-forward-drag.png"
+  xdotool mousemove --window "$WINDOW_ID" "$forward_end_x" "$world_y"
+  xdotool mouseup 1
+  sleep 0.7
+  capture_window "${ARTIFACT_DIR}/desktop-editor-world-entered.png"
+
+  # A short forward drag must spring fully back and must not leave reveal UI or a stale offset.
+  xdotool mousemove --window "$WINDOW_ID" "$body_x" "$nested_y"
+  xdotool mousedown 1
+  xdotool mousemove --window "$WINDOW_ID" "$((body_x - (body_x - forward_end_x) / 6))" "$nested_y"
+  sleep 0.2
+  xdotool mouseup 1
+  sleep 0.5
+  capture_window "${ARTIFACT_DIR}/desktop-editor-world-forward-cancel.png"
+
+  # Open a nested world, then use page-level back. The root of the entered world is
+  # still bottom anchored, so the fixed nested-row coordinate remains deterministic.
+  drag_forward_to_midpoint "$nested_y"
+  xdotool mousemove --window "$WINDOW_ID" "$forward_end_x" "$nested_y"
+  xdotool mouseup 1
+  sleep 0.7
+  capture_window "${ARTIFACT_DIR}/desktop-editor-world-nested.png"
+
+  drag_back_to_midpoint "$world_y"
+  capture_window "${ARTIFACT_DIR}/desktop-editor-world-back-drag.png"
+  xdotool mousemove --window "$WINDOW_ID" "$back_end_x" "$world_y"
+  xdotool mouseup 1
+  sleep 0.7
+  capture_window "${ARTIFACT_DIR}/desktop-editor-world-returned.png"
+
+  xdotool windowkill "$WINDOW_ID" >/dev/null 2>&1 || true
+  kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
+  wait "$APP_PID" 2>/dev/null || true
+  trap - EXIT INT TERM
+}
+
 "${ROOT_DIR}/scripts/seed-e2e-db.sh" "$DB_PATH"
 capture_screen "${ARTIFACT_DIR}/desktop-main.png" main
 capture_screen "${ARTIFACT_DIR}/desktop-editor.png" editor
+capture_editor_world_navigation
 "${ROOT_DIR}/scripts/seed-e2e-db.sh" "$DB_PATH"
 capture_swipe_result "${ARTIFACT_DIR}/desktop-main-after-swipe.png"
 
@@ -199,4 +316,11 @@ echo "Saved screenshots:"
 echo "  ${ARTIFACT_DIR}/desktop-main.png"
 echo "  ${ARTIFACT_DIR}/desktop-editor.png"
 echo "  ${ARTIFACT_DIR}/desktop-editor-bottom.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-base.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-forward-drag.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-entered.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-forward-cancel.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-nested.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-back-drag.png"
+echo "  ${ARTIFACT_DIR}/desktop-editor-world-returned.png"
 echo "  ${ARTIFACT_DIR}/desktop-main-after-swipe.png"

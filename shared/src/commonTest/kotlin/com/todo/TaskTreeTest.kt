@@ -219,6 +219,42 @@ class TaskTreeTest {
     }
 
     @Test
+    fun focusedEditorRowsRebaseTreeAndExposeCollapsedRootWithoutMutatingIt() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testNode("outside", title = "Outside", isExpanded = true),
+                testTask("outside-leaf", title = "Outside leaf", parentId = "outside"),
+                testNode("world", title = "World", isExpanded = false),
+                testTask("inside", title = "Inside", parentId = "world"),
+                testNode("collapsed", title = "Collapsed", parentId = "world", isExpanded = false),
+                testTask("hidden", title = "Hidden", parentId = "collapsed"),
+            ),
+            now = 1,
+        )
+
+        val rows = TaskTree.visibleEditorRows(items, "world")
+
+        assertEquals(listOf("Collapsed", "Inside", "World"), rows.map { it.item.title })
+        assertEquals(listOf(1, 1, 0), rows.map { it.depth })
+        assertFalse(items.first { it.id == "world" }.isExpanded)
+        assertEquals("world", TaskTree.validFocusedEditorRootId(items, "world"))
+    }
+
+    @Test
+    fun invalidFocusedEditorRootsFallBackToBaseTree() {
+        val items = TaskTree.ensureDayRoot(listOf(
+            testNode("folder", title = "Folder", isExpanded = true),
+            testTask("leaf", title = "Leaf", parentId = "folder"),
+        ), now = 1)
+        val base = TaskTree.visibleEditorRows(items).map { it.item.id }
+
+        listOf(null, "missing", "leaf").forEach { rootId ->
+            assertEquals(base, TaskTree.visibleEditorRows(items, rootId).map { it.item.id })
+            assertEquals(null, TaskTree.validFocusedEditorRootId(items, rootId))
+        }
+    }
+
+    @Test
     fun taskFolderReportsWhetherItContainsAnActionableTask() {
         val emptyBranch = TaskTree.ensureDayRoot(
             listOf(

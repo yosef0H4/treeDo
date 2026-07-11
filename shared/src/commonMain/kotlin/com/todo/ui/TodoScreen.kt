@@ -1,12 +1,17 @@
 package com.todo.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +25,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +41,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
@@ -62,6 +72,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -109,6 +121,7 @@ import com.todo.ui.theme.railRarityColor
 import com.todo.ui.theme.railSansFamily
 import com.todo.ui.theme.railSerifFamily
 import com.todo.viewmodel.EditorTaskUi
+import com.todo.viewmodel.BASE_EDITOR_WORLD_KEY
 import com.todo.viewmodel.MainTaskUi
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.UiState
@@ -174,9 +187,11 @@ fun TodoScreen(
     onMoveItem: (String, Int) -> Unit,
     onSetRotationChild: (String, String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
+    onSetFocusedEditorRoot: (String?) -> Unit,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
 ) {
     var activeSheet by remember { mutableStateOf<RailSheet?>(null) }
+    var worldStack by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val sans = railSansFamily()
     val serif = railSerifFamily()
     val mono = railMonoFamily()
@@ -185,13 +200,21 @@ fun TodoScreen(
         Box(Modifier.fillMaxSize().background(RailColors.bg)) {
             RailOceanBackground(Modifier.fillMaxSize())
             Column(Modifier.fillMaxSize()) {
-                RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings })
                 if (uiState.mode == ScreenMode.MAIN) {
+                    RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackWorld = null, onHomeWorld = null)
                     RailRankModule(uiState.rankProgress, serif, mono)
                     RailMainList(uiState.mainItems, onMarkSuccess, onMarkSkip, serif, sans, mono)
                 } else {
-                    RailEditorTree(
+                    RailEditorWorldPager(
                         uiState = uiState,
+                        worldStack = worldStack,
+                        onWorldStackChange = { next ->
+                            worldStack = next
+                            onSetFocusedEditorRoot(next.lastOrNull())
+                        },
+                        onSync = onSync,
+                        onToggleMode = onToggleMode,
+                        onSettings = { activeSheet = RailSheet.Settings },
                         onToggleExpanded = onToggleExpanded,
                         onAddChild = { parentId ->
                             activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", DEFAULT_ICON, NodeKind.TASK, null, null))
@@ -221,6 +244,18 @@ fun TodoScreen(
             }
         }
 
+        // A deletion or kind change can invalidate the focused root. The view model falls back
+        // to the base projection; mirror that recovery in the local navigation stack.
+        LaunchedEffect(uiState.focusedEditorRootId) {
+            val activeRoot = uiState.focusedEditorRootId
+            worldStack = when {
+                activeRoot == null -> emptyList()
+                else -> worldStack.indexOf(activeRoot).takeIf { it >= 0 }
+                    ?.let { worldStack.take(it + 1) }
+                    ?: worldStack
+            }
+        }
+
         when (val sheet = activeSheet) {
             is RailSheet.Edit -> RailEditSheet(
                 state = sheet.state,
@@ -228,7 +263,13 @@ fun TodoScreen(
                 openTimePicker = openTimePicker,
                 onDismiss = { activeSheet = null },
                 onDelete = { item ->
-                    item?.let { onDeleteItem(it.id) }
+                    item?.let {
+                        if (it.id == worldStack.lastOrNull()) {
+                            worldStack = worldStack.dropLast(1)
+                            onSetFocusedEditorRoot(worldStack.lastOrNull())
+                        }
+                        onDeleteItem(it.id)
+                    }
                     activeSheet = null
                 },
                 onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, rotationChildId ->
@@ -264,11 +305,21 @@ private fun RailTopBar(
     onSync: () -> Unit,
     onToggleMode: () -> Unit,
     onSettings: () -> Unit,
+    onBackWorld: (() -> Unit)?,
+    onHomeWorld: (() -> Unit)?,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().elementScrim().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp),
     ) {
+        if (uiState.mode == ScreenMode.EDITOR && onBackWorld != null && onHomeWorld != null) {
+            IconButton(onClick = onBackWorld) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to parent folder", tint = RailColors.text, modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onHomeWorld) {
+                Icon(Icons.Default.Home, "Return to base tree", tint = RailColors.text, modifier = Modifier.size(20.dp))
+            }
+        }
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
         IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
@@ -281,6 +332,139 @@ private fun RailTopBar(
             )
         }
     }
+}
+
+@Composable
+private fun RailEditorWorldPager(
+    uiState: UiState,
+    worldStack: List<String>,
+    onWorldStackChange: (List<String>) -> Unit,
+    onSync: () -> Unit,
+    onToggleMode: () -> Unit,
+    onSettings: () -> Unit,
+    onToggleExpanded: (String) -> Unit,
+    onAddChild: (String) -> Unit,
+    onEdit: (EditorTaskUi) -> Unit,
+    onMoveItem: (String, Int) -> Unit,
+    serif: FontFamily,
+    sans: FontFamily,
+    mono: FontFamily,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        var offsetPx by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var stagedRootId by remember { mutableStateOf<String?>(null) }
+        var settling by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val currentRootId = worldStack.lastOrNull()
+        val currentRows = uiState.editorItemsByWorld[currentRootId ?: BASE_EDITOR_WORLD_KEY].orEmpty()
+        val stagedRows = stagedRootId?.let { uiState.editorItemsByWorld[it] }.orEmpty()
+
+        fun dragForward(folderId: String, delta: Float) {
+            if (settling || delta >= 0f) return
+            if (stagedRootId == null) stagedRootId = folderId
+            if (stagedRootId == folderId) offsetPx = (offsetPx + delta).coerceIn(-width, 0f)
+        }
+        fun dragBack(delta: Float) {
+            if (settling || worldStack.isEmpty() || delta <= 0f) return
+            if (stagedRootId == null) stagedRootId = worldStack.dropLast(1).lastOrNull() ?: BASE_EDITOR_WORLD_KEY
+            offsetPx = (offsetPx + delta).coerceIn(0f, width)
+        }
+        fun finishDrag() {
+            val target = stagedRootId ?: return
+            val forward = offsetPx < 0f
+            val commit = kotlin.math.abs(offsetPx) >= width * 0.30f
+            settling = true
+            scope.launch {
+                val animation = Animatable(offsetPx)
+                animation.animateTo(
+                    if (commit) if (forward) -width else width else 0f,
+                    animationSpec = tween(if (commit) 220 else 180, easing = FastOutSlowInEasing),
+                ) { offsetPx = value }
+                if (commit) {
+                    onWorldStackChange(
+                        if (forward) worldStack + target else worldStack.dropLast(1),
+                    )
+                }
+                offsetPx = 0f
+                stagedRootId = null
+                settling = false
+            }
+        }
+        fun cancelDrag() {
+            if (stagedRootId != null) finishDrag()
+        }
+
+        Box(Modifier.fillMaxSize()) {
+            if (stagedRootId != null && stagedRows.isNotEmpty()) {
+                val stagedRoot = stagedRootId.takeUnless { it == BASE_EDITOR_WORLD_KEY }
+                EditorWorldPage(
+                    uiState = uiState.copy(editorItems = stagedRows, focusedEditorRootId = stagedRoot),
+                    onSync = onSync,
+                    onToggleMode = onToggleMode,
+                    onSettings = onSettings,
+                    onBackWorld = null,
+                    onHomeWorld = null,
+                    onToggleExpanded = onToggleExpanded,
+                    onAddChild = onAddChild,
+                    onEdit = onEdit,
+                    onMoveItem = onMoveItem,
+                    onForwardDrag = { _, _ -> },
+                    onBackDrag = { },
+                    onDragEnd = { },
+                    serif = serif,
+                    sans = sans,
+                    mono = mono,
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        translationX = if (offsetPx < 0f) width + offsetPx else -width + offsetPx
+                    },
+                )
+            }
+            EditorWorldPage(
+                uiState = uiState.copy(editorItems = currentRows, focusedEditorRootId = currentRootId),
+                onSync = onSync,
+                onToggleMode = onToggleMode,
+                onSettings = onSettings,
+                onBackWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(worldStack.dropLast(1)) } } else null,
+                onHomeWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(emptyList()) } } else null,
+                onToggleExpanded = onToggleExpanded,
+                onAddChild = onAddChild,
+                onEdit = onEdit,
+                onMoveItem = onMoveItem,
+                onForwardDrag = ::dragForward,
+                onBackDrag = ::dragBack,
+                onDragEnd = ::finishDrag,
+                serif = serif,
+                sans = sans,
+                mono = mono,
+                modifier = Modifier.fillMaxSize().graphicsLayer { translationX = offsetPx },
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditorWorldPage(
+    uiState: UiState,
+    onSync: () -> Unit,
+    onToggleMode: () -> Unit,
+    onSettings: () -> Unit,
+    onBackWorld: (() -> Unit)?,
+    onHomeWorld: (() -> Unit)?,
+    onToggleExpanded: (String) -> Unit,
+    onAddChild: (String) -> Unit,
+    onEdit: (EditorTaskUi) -> Unit,
+    onMoveItem: (String, Int) -> Unit,
+    onForwardDrag: (String, Float) -> Unit,
+    onBackDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    serif: FontFamily,
+    sans: FontFamily,
+    mono: FontFamily,
+    modifier: Modifier,
+) = Column(modifier) {
+    RailTopBar(uiState, onSync, onToggleMode, onSettings, onBackWorld, onHomeWorld)
+    RailEditorTree(uiState, onToggleExpanded, onAddChild, onEdit, onMoveItem, onForwardDrag, onBackDrag, onDragEnd, serif, sans, mono)
 }
 
 internal val RANK_ICONS: Map<Rank, ImageVector> = mapOf(
@@ -602,6 +786,9 @@ private fun RailEditorTree(
     onAddChild: (String) -> Unit,
     onEdit: (EditorTaskUi) -> Unit,
     onMoveItem: (String, Int) -> Unit,
+    onForwardDrag: (String, Float) -> Unit,
+    onBackDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
     serif: FontFamily,
     sans: FontFamily,
     mono: FontFamily,
@@ -614,9 +801,25 @@ private fun RailEditorTree(
     val connectorMap = remember(uiState.editorItems, activeEdges) {
         buildConnectorMap(uiState.editorItems, activeEdges)
     }
+    val listState = rememberLazyListState()
+    LaunchedEffect(uiState.focusedEditorRootId, uiState.editorItems.size) {
+        if (uiState.editorItems.isNotEmpty()) listState.scrollToItem(uiState.editorItems.lastIndex)
+    }
 
-    Column(Modifier.fillMaxSize().padding(bottom = 24.dp), verticalArrangement = Arrangement.Bottom) {
-        uiState.editorItems.forEachIndexed { index, row ->
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(bottom = 24.dp).pointerInput(uiState.focusedEditorRootId) {
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { _, delta ->
+                    if (delta > 0f && uiState.focusedEditorRootId != null) onBackDrag(delta)
+                },
+                onDragEnd = onDragEnd,
+                onDragCancel = onDragEnd,
+            )
+        },
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        itemsIndexed(uiState.editorItems, key = { _, row -> row.item.id }) { index, row ->
             val rc = railRarityColor(row.rarityToken)
             val laneOffset = baseLaneOffset + (row.depth * laneStep.value).dp
             // Size each row's gutter only for its own nesting depth. A global max-depth
@@ -629,6 +832,7 @@ private fun RailEditorTree(
             } else {
                 Modifier
             }
+            val isFocusedRoot = uiState.focusedEditorRootId == row.item.id
             val rowSegments = connectorMap[index].orEmpty()
             val elbowActive = row.item.id in activeEdges
             val connectorModifier = Modifier.drawBehind {
@@ -673,8 +877,20 @@ private fun RailEditorTree(
                 modifier = Modifier.fillMaxWidth().elementScrim().alpha(if (row.isCompleted) 0.55f else 1f).padding(top = 12.dp, bottom = 12.dp),
             ) {
                 Row(
-                    modifier = Modifier.weight(1f).then(toggleModifier),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().weight(1f).then(toggleModifier).pointerInput(row.item.id, isFocusedRoot) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { _, delta ->
+                                if (delta > 0f && uiState.focusedEditorRootId != null) {
+                                    onBackDrag(delta)
+                                } else if (delta < 0f && row.canExpand && !isFocusedRoot) {
+                                    onForwardDrag(row.item.id, delta)
+                                }
+                            },
+                            onDragEnd = onDragEnd,
+                            onDragCancel = onDragEnd,
+                        )
+                    },
                 ) {
                     Box(Modifier.width(laneAreaWidth).then(connectorModifier)) {
                     Box(

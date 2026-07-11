@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 enum class ScreenMode { MAIN, EDITOR }
+const val BASE_EDITOR_WORLD_KEY = ""
 
 data class MainTaskUi(
     val item: TodoItem,
@@ -64,6 +65,8 @@ data class RotationChildUi(val id: String, val title: String)
 data class UiState(
     val mainItems: List<MainTaskUi> = emptyList(),
     val editorItems: List<EditorTaskUi> = emptyList(),
+    /** Precomputed sibling worlds let the editor stage a destination while a page gesture is in flight. */
+    val editorItemsByWorld: Map<String, List<EditorTaskUi>> = emptyMap(),
     val rankProgress: RankProgress = RankingSystem.progress(RankingProfile()),
     val settings: AppSettings = AppSettings(),
     val mode: ScreenMode = ScreenMode.MAIN,
@@ -72,6 +75,14 @@ data class UiState(
     val currentTaskTitle: String? = null,
     val currentTaskRarityLabel: String? = null,
     val currentTaskPathIds: Set<String> = emptySet(),
+    val focusedEditorRootId: String? = null,
+)
+
+private data class UiInputs(
+    val items: List<TodoItem>,
+    val mode: ScreenMode,
+    val profile: RankingProfile,
+    val settings: AppSettings,
 )
 
 class TodoListViewModel(
@@ -82,10 +93,16 @@ class TodoListViewModel(
     private val profile = MutableStateFlow(RankingProfile())
     private val settings = MutableStateFlow(AppSettings())
     private val clock = MutableStateFlow(Clock.System.now().toEpochMilliseconds())
+    private val focusedEditorRootId = MutableStateFlow<String?>(null)
     private val mutationMutex = Mutex()
     private val advancingItemIds = mutableSetOf<String>()
 
-    val uiState: StateFlow<UiState> = combine(repo.observeItems(), mode, profile, settings, clock) { items, mode, profile, settings, now ->
+    private val uiInputs = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
+        UiInputs(items, mode, profile, settings)
+    }
+
+    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId) { input, now, requestedFocusedRootId ->
+        val (items, mode, profile, settings) = input
         val points = RankingSystem.basePointsByTask(items, now)
         val tree = TaskTree.resolve(items)
         val representativeLeaves = tree.representativeLeaves(now)
@@ -100,7 +117,7 @@ class TodoListViewModel(
                     rarityToken = it.effectiveRarity.name,
                 )
             }
-        val editorRows = TaskTree.visibleEditorRows(items).map {
+        fun projectEditorRows(rootId: String?): List<EditorTaskUi> = TaskTree.visibleEditorRows(items, rootId).map {
             val representativePath = if ((it.item.kind == NodeKind.TASK || it.item.kind == NodeKind.ROTATING_FOLDER) && it.canExpand) {
                 tree.representativePath(it.item, now)
             } else {
@@ -135,6 +152,14 @@ class TodoListViewModel(
                 isCurrentRotationSlot = currentRotationChildId == it.item.id,
             )
         }
+        val validFocusedRootId = TaskTree.validFocusedEditorRootId(items, requestedFocusedRootId)
+        val worldRoots = listOf<String?>(null) + tree.activeItems
+            .filter { TaskTree.validFocusedEditorRootId(items, it.id) != null }
+            .map { it.id }
+        val editorItemsByWorld = worldRoots.associate { rootId ->
+            (rootId ?: BASE_EDITOR_WORLD_KEY) to projectEditorRows(rootId)
+        }
+        val editorRows = editorItemsByWorld[validFocusedRootId ?: BASE_EDITOR_WORLD_KEY].orEmpty()
         val currentTask = representativeLeaves.firstOrNull()
         // The day root is the task-folder for everything: this is the single continuous chain
         // from the root down to the globally most-urgent leaf, used to highlight that path.
@@ -142,12 +167,14 @@ class TodoListViewModel(
         UiState(
             mainItems = mainItems,
             editorItems = editorRows,
+            editorItemsByWorld = editorItemsByWorld,
             rankProgress = RankingSystem.progress(profile, settings.rankTargetMmr),
             settings = settings,
             mode = mode,
             currentTaskTitle = currentTask?.title,
             currentTaskRarityLabel = currentTask?.let { RankingSystem.rarityLabel(it.effectiveRarity) },
             currentTaskPathIds = dayRootPath?.pathIds ?: emptySet(),
+            focusedEditorRootId = validFocusedRootId,
         )
     }.catch { emit(UiState(error = it.message)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
@@ -168,6 +195,18 @@ class TodoListViewModel(
 
     fun setMode(screenMode: ScreenMode) {
         mode.value = screenMode
+    }
+
+    fun setFocusedEditorRoot(id: String?) {
+        focusedEditorRootId.value = id
+    }
+
+    fun backFocusedEditorRoot() {
+        val currentId = focusedEditorRootId.value ?: return
+        viewModelScope.launch {
+            val parentId = repo.getById(currentId)?.parentId
+            focusedEditorRootId.value = parentId?.takeUnless { it == DAY_ROOT_ID }
+        }
     }
 
     fun addItem(parentId: String, kind: NodeKind, title: String, icon: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?) {
