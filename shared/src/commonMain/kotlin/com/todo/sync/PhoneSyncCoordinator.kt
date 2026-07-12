@@ -33,7 +33,7 @@ class PhoneSyncCoordinator(
     private suspend fun applyWatchOutcome(itemId: String, outcomeType: RankingSystem.OutcomeType) {
         val item = repo.getById(itemId) ?: return
         val now = Clock.System.now().toEpochMilliseconds()
-        val allItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+        val allItems = TaskTree.ensureRoots(repo.getAllItems(), now)
         val current = allItems.firstOrNull { it.id == itemId } ?: return
         val basePoints = RankingSystem.basePointsByTask(allItems)[item.id] ?: 0
         val settings = repo.getSettings()

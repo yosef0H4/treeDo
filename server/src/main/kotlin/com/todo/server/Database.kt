@@ -13,6 +13,8 @@ object TodoTable : IdTable<String>("todo_item") {
     val kind = varchar("kind", 32)
     val explicitScheduledTimeMinutes = integer("explicit_scheduled_time_minutes").nullable()
     val effectiveScheduledTimeMinutes = integer("effective_scheduled_time_minutes")
+    val explicitScheduledDay = integer("explicit_scheduled_day").nullable()
+    val effectiveScheduledDay = integer("effective_scheduled_day").nullable()
     val nextDueAt = long("next_due_at").nullable()
     val explicitRarity = varchar("explicit_rarity", 32).nullable()
     val effectiveRarity = varchar("effective_rarity", 32).default("RARE")

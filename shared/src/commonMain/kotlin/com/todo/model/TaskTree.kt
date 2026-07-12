@@ -148,8 +148,7 @@ object TaskTree {
             return RepresentativePath(path.last(), path.map { it.id }.toSet()).also { pathCache[key] = it }
         }
 
-        fun representativeLeaves(now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
-            val root = byId[DAY_ROOT_ID] ?: return emptyList()
+        fun representativeLeaves(rootId: String? = null, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
             fun collect(node: TodoItem): List<TodoItem> {
                 if (node.kind == NodeKind.TASK) return listOf(node)
                 val kids = children(node.id)
@@ -160,16 +159,18 @@ object TaskTree {
                     else -> representativePath(node, now)?.let { listOf(it.leaf) }.orEmpty()
                 }
             }
-            return sortedByUrgency(children(root.id).flatMap(::collect).distinctBy { it.id })
+            val roots = (rootId?.let { listOfNotNull(byId[it]) } ?: ROOT_IDS_IN_EDITOR_ORDER.mapNotNull(byId::get))
+            return sortedByUrgency(roots.flatMap { root -> children(root.id).flatMap(::collect) }.distinctBy { it.id })
         }
+
+        fun representativeLeaves(now: Long): List<TodoItem> = representativeLeaves(rootId = null, now = now)
 
         /**
          * Leaves eligible for timeout handling. Normal task-folders retain their one timeline
          * representative, while a selected rotating task-folder exposes every required leaf in
          * its active workout so one refresh can resolve the entire overdue unit.
          */
-        fun timeoutEligibleLeaves(now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
-            val root = byId[DAY_ROOT_ID] ?: return emptyList()
+        fun timeoutEligibleLeaves(rootId: String? = null, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
             fun collect(node: TodoItem): List<TodoItem> {
                 if (node.kind == NodeKind.TASK) return listOf(node)
                 val kids = children(node.id)
@@ -180,35 +181,43 @@ object TaskTree {
                     else -> representativePath(node, now)?.let { listOf(it.leaf) }.orEmpty()
                 }
             }
-            return sortedByUrgency(collect(root).distinctBy { it.id })
+            val roots = (rootId?.let { listOfNotNull(byId[it]) } ?: ROOT_IDS_IN_EDITOR_ORDER.mapNotNull(byId::get))
+            return sortedByUrgency(roots.flatMap(::collect).distinctBy { it.id })
         }
+
+        fun timeoutEligibleLeaves(now: Long): List<TodoItem> = timeoutEligibleLeaves(rootId = null, now = now)
     }
 
     fun resolve(items: List<TodoItem>): ResolvedTaskTree = ResolvedTaskTree(items)
-    fun ensureDayRoot(items: List<TodoItem>, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
-        if (items.any { it.id == DAY_ROOT_ID }) return items
-        val root = TodoItem(
-            id = DAY_ROOT_ID,
-            parentId = null,
-            title = DAY_ROOT_TITLE,
-            icon = DAY_ROOT_ICON,
-            kind = NodeKind.TASK_FOLDER,
-            explicitScheduledTimeMinutes = 7 * 60,
-            effectiveScheduledTimeMinutes = 7 * 60,
-            nextDueAt = null,
-            explicitRarity = TaskRarity.RARE,
-            effectiveRarity = TaskRarity.RARE,
-            explicitVanished = false,
-            effectiveVanished = false,
-            isExpanded = true,
-            createdAt = now,
-            updatedAt = now,
-        )
-        val reparented = items.map {
-            if (it.id == DAY_ROOT_ID) it else it.copy(parentId = it.parentId ?: DAY_ROOT_ID)
-        }
-        return recompute(listOf(root) + reparented, now)
+
+    fun rootIdFor(items: List<TodoItem>, itemId: String): String? {
+        val byId = items.filterNot { it.deleted }.associateBy { it.id }
+        var current = byId[itemId]
+        while (current != null && current.id !in ROOT_IDS_IN_EDITOR_ORDER) current = current.parentId?.let(byId::get)
+        return current?.id
     }
+    fun ensureRoots(items: List<TodoItem>, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
+        fun root(id: String, title: String, icon: String, day: Int?, vanished: Boolean) = TodoItem(
+            id = id, parentId = null, title = title, icon = icon, kind = NodeKind.TASK_FOLDER,
+            explicitScheduledTimeMinutes = 7 * 60, effectiveScheduledTimeMinutes = 7 * 60,
+            explicitScheduledDay = day, effectiveScheduledDay = day, nextDueAt = null,
+            explicitRarity = TaskRarity.RARE, effectiveRarity = TaskRarity.RARE,
+            explicitVanished = vanished, effectiveVanished = vanished, isExpanded = true, createdAt = now, updatedAt = now,
+        )
+        val defaults = listOf(
+            root(MONTH_ROOT_ID, MONTH_ROOT_TITLE, MONTH_ROOT_ICON, 1, true),
+            root(WEEK_ROOT_ID, WEEK_ROOT_TITLE, WEEK_ROOT_ICON, 1, true),
+            root(DAY_ROOT_ID, DAY_ROOT_TITLE, DAY_ROOT_ICON, null, false),
+        )
+        val existing = items.associateBy { it.id }
+        val roots = defaults.map { default -> existing[default.id]?.copy(parentId = null) ?: default }
+        val reparented = items.filterNot { it.id in ROOT_IDS_IN_EDITOR_ORDER }.map { item ->
+            if (item.parentId == null) item.copy(parentId = DAY_ROOT_ID) else item
+        }
+        return recompute(roots + reparented, now)
+    }
+
+    fun ensureDayRoot(items: List<TodoItem>, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> = ensureRoots(items, now)
 
     fun recompute(items: List<TodoItem>, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
         val active = items.filter { !it.deleted }
@@ -216,17 +225,18 @@ object TaskTree {
         val children = active.groupBy { it.parentId }
         val result = mutableListOf<TodoItem>()
 
-        fun walk(item: TodoItem, inheritedTime: Int, inheritedRarity: TaskRarity, inheritedVanished: Boolean) {
+        fun walk(item: TodoItem, inheritedTime: Int, inheritedDay: Int?, inheritedRarity: TaskRarity, inheritedVanished: Boolean, cadence: RootCadence) {
             val effectiveTime = item.explicitScheduledTimeMinutes ?: inheritedTime
+            val effectiveDay = item.explicitScheduledDay ?: inheritedDay
             val effectiveRarity = item.explicitRarity ?: inheritedRarity
             val effectiveVanished = item.explicitVanished ?: inheritedVanished
             val childList = children[item.id].orEmpty().sortedWith(timelineSort())
             val nextDueAt = if (item.kind == NodeKind.TASK) {
-                val currentDue = item.nextDueAt ?: RecurringTaskScheduler.nextDueAt(effectiveTime, now)
+                val currentDue = item.nextDueAt ?: RecurringTaskScheduler.nextDueAt(cadence, effectiveDay, effectiveTime, now)
                 if (currentDue <= now) {
                     var rolled = currentDue
                     while (rolled <= now) {
-                        rolled = RecurringTaskScheduler.advanceToNextDay(effectiveTime, rolled)
+                        rolled = RecurringTaskScheduler.advance(cadence, effectiveDay, effectiveTime, rolled)
                     }
                     rolled
                 } else {
@@ -237,25 +247,21 @@ object TaskTree {
             }
             result += item.copy(
                 effectiveScheduledTimeMinutes = effectiveTime,
+                effectiveScheduledDay = effectiveDay,
                 effectiveRarity = effectiveRarity,
                 effectiveVanished = effectiveVanished,
                 nextDueAt = nextDueAt,
             )
-            childList.forEach { walk(it, effectiveTime, effectiveRarity, effectiveVanished) }
+            childList.forEach { walk(it, effectiveTime, effectiveDay, effectiveRarity, effectiveVanished, cadence) }
         }
-
-        val root = byId[DAY_ROOT_ID] ?: return items
-        walk(
-            root.copy(
-                kind = NodeKind.TASK_FOLDER,
-                explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: 7 * 60,
-                explicitRarity = root.explicitRarity ?: TaskRarity.RARE,
-                explicitVanished = root.explicitVanished ?: false,
-            ),
-            root.explicitScheduledTimeMinutes ?: 7 * 60,
-            root.explicitRarity ?: TaskRarity.RARE,
-            root.explicitVanished ?: false,
-        )
+        ROOT_IDS_IN_EDITOR_ORDER.forEach { rootId ->
+            val root = byId[rootId] ?: return@forEach
+            val cadence = rootCadence(rootId)
+            val defaultDay = when (cadence) { RootCadence.DAILY -> null; else -> 1 }
+            val defaultVanished = cadence != RootCadence.DAILY
+            val fixed = root.copy(kind = NodeKind.TASK_FOLDER, parentId = null, explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: 7 * 60, explicitScheduledDay = root.explicitScheduledDay ?: defaultDay, explicitRarity = root.explicitRarity ?: TaskRarity.RARE, explicitVanished = root.explicitVanished ?: defaultVanished)
+            walk(fixed, fixed.explicitScheduledTimeMinutes ?: 7 * 60, fixed.explicitScheduledDay, fixed.explicitRarity ?: TaskRarity.RARE, fixed.explicitVanished ?: defaultVanished, cadence)
+        }
         val deleted = items.filter { it.deleted }
         return result + deleted
     }
@@ -273,7 +279,10 @@ object TaskTree {
         fun walk(parentId: String?, depth: Int, forceExpanded: Boolean = false) {
             val parent = parentId?.let(byId::get)
             val siblingComparator = if (parent?.kind == NodeKind.ROTATING_FOLDER) rotationSlotSort() else timelineSort()
-            byParent[parentId].orEmpty().sortedWith(siblingComparator).forEach { item ->
+            val siblings = byParent[parentId].orEmpty().sortedWith(siblingComparator).let { list ->
+                if (parentId == null) list.sortedBy { ROOT_IDS_IN_EDITOR_ORDER.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE } else list
+            }
+            siblings.forEach { item ->
                 val children = byParent[item.id].orEmpty()
                 val isLeafTask = item.kind == NodeKind.TASK
                 if (item.isExpanded || forceExpanded) {
@@ -284,7 +293,7 @@ object TaskTree {
         }
 
         val focusedRoot = focusedRootId?.let(byId::get)?.takeIf { candidate ->
-            candidate.id != DAY_ROOT_ID && byParent[candidate.id].orEmpty().isNotEmpty()
+            candidate.id !in ROOT_IDS_IN_EDITOR_ORDER && byParent[candidate.id].orEmpty().isNotEmpty()
         }
         if (focusedRoot == null) {
             walk(null, 0)
@@ -316,7 +325,7 @@ object TaskTree {
         val active = items.filter { !it.deleted }
         val childIds = active.groupBy { it.parentId }
         return sortedByUrgency(
-            active.filter { it.kind == NodeKind.TASK && it.id != DAY_ROOT_ID },
+            active.filter { it.kind == NodeKind.TASK && it.id !in ROOT_IDS_IN_EDITOR_ORDER },
         )
     }
 
@@ -353,8 +362,7 @@ object TaskTree {
             return sortedByUrgency(collectRepresentatives(kids)).firstOrNull()
         }
 
-        val root = active.firstOrNull { it.id == DAY_ROOT_ID } ?: return emptyList()
-        return sortedByUrgency(collectRepresentatives(children[root.id].orEmpty()).distinctBy { it.id })
+        return sortedByUrgency(ROOT_IDS_IN_EDITOR_ORDER.flatMap { rootId -> collectRepresentatives(children[rootId].orEmpty()) }.distinctBy { it.id })
     }
 
     data class RepresentativePath(val leaf: TodoItem, val pathIds: Set<String>)
@@ -418,9 +426,8 @@ object TaskTree {
         val completedIds = resolve(result).let { tree ->
             ancestors.filter { tree.isResolved(it, now) }.mapTo(mutableSetOf()) { it.id }
         }
-        val zone = TimeZone.currentSystemDefault()
-        val tomorrowStart = Instant.fromEpochMilliseconds(now).toLocalDateTime(zone).date
-            .plus(1, DateTimeUnit.DAY).atTime(kotlinx.datetime.LocalTime(0, 0)).toInstant(zone).toEpochMilliseconds()
+        val rootId = rootIdFor(result, completedLeafId) ?: DAY_ROOT_ID
+        val cadence = rootCadence(rootId)
 
         ancestors.filter { it.id in completedIds }.forEach { original ->
             val tree = resolve(result)
@@ -431,14 +438,14 @@ object TaskTree {
             val next = children[(index + 1) % children.size]
             val updated = rotator.copy(
                 rotationCurrentChildId = next.id,
-                rotationCycleStartedAt = tomorrowStart,
-                rotationAvailableAt = tomorrowStart,
+                rotationCycleStartedAt = now,
+                rotationAvailableAt = now,
                 lastRotationCompletedAt = now,
                 updatedAt = now,
             )
             result = result.map { if (it.id == updated.id) updated else it }
             resolve(result).requiredLeaves(next, now).forEach { leaf ->
-                val due = RecurringTaskScheduler.advanceToNextDay(leaf.effectiveScheduledTimeMinutes, now)
+                val due = RecurringTaskScheduler.advance(cadence, leaf.effectiveScheduledDay, leaf.effectiveScheduledTimeMinutes, now)
                 result = result.map { if (it.id == leaf.id) leaf.copy(nextDueAt = due, updatedAt = now) else it }
             }
         }
@@ -451,9 +458,10 @@ object TaskTree {
      */
     fun resolveLeafOutcome(items: List<TodoItem>, leafId: String, now: Long): List<TodoItem> {
         val current = items.firstOrNull { it.id == leafId && !it.deleted } ?: return items
+        val cadence = rootCadence(rootIdFor(items, leafId) ?: DAY_ROOT_ID)
         val nextDue = current.nextDueAt?.let {
-            RecurringTaskScheduler.advanceToNextDay(current.effectiveScheduledTimeMinutes, it)
-        } ?: RecurringTaskScheduler.nextDueAt(current.effectiveScheduledTimeMinutes, now)
+            RecurringTaskScheduler.advance(cadence, current.effectiveScheduledDay, current.effectiveScheduledTimeMinutes, it)
+        } ?: RecurringTaskScheduler.nextDueAt(cadence, current.effectiveScheduledDay, current.effectiveScheduledTimeMinutes, now)
         val withOutcome = items.map {
             if (it.id == leafId) current.copy(nextDueAt = nextDue, lastOutcomeAt = now, updatedAt = now) else it
         }

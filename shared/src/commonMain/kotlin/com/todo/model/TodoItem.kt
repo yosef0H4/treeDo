@@ -4,9 +4,25 @@ import kotlin.time.Clock
 import kotlinx.serialization.Serializable
 
 const val DAY_ROOT_ID = "day-root"
+const val WEEK_ROOT_ID = "week-root"
+const val MONTH_ROOT_ID = "month-root"
 const val DAY_ROOT_TITLE = "Day"
+const val WEEK_ROOT_TITLE = "Week"
+const val MONTH_ROOT_TITLE = "Month"
 const val DEFAULT_ICON = "📌"
 const val DAY_ROOT_ICON = "☀️"
+const val WEEK_ROOT_ICON = "🗓️"
+const val MONTH_ROOT_ICON = "📅"
+
+@Serializable
+enum class RootCadence { DAILY, WEEKLY, MONTHLY }
+
+val ROOT_IDS_IN_EDITOR_ORDER = listOf(MONTH_ROOT_ID, WEEK_ROOT_ID, DAY_ROOT_ID)
+fun rootCadence(rootId: String): RootCadence = when (rootId) {
+    WEEK_ROOT_ID -> RootCadence.WEEKLY
+    MONTH_ROOT_ID -> RootCadence.MONTHLY
+    else -> RootCadence.DAILY
+}
 
 @Serializable
 enum class TaskRarity(val weight: Int) {
@@ -59,6 +75,8 @@ data class TodoItem(
     val kind: NodeKind,
     val explicitScheduledTimeMinutes: Int?,
     val effectiveScheduledTimeMinutes: Int,
+    val explicitScheduledDay: Int? = null,
+    val effectiveScheduledDay: Int? = null,
     val nextDueAt: Long?,
     val explicitRarity: TaskRarity?,
     val effectiveRarity: TaskRarity,
@@ -76,6 +94,7 @@ data class TodoItem(
     val updatedAt: Long = Clock.System.now().toEpochMilliseconds(),
     val syncedAt: Long? = null,
 ) {
+    val isFixedRoot: Boolean get() = parentId == null && id in ROOT_IDS_IN_EDITOR_ORDER
     val isDayRoot: Boolean get() = id == DAY_ROOT_ID
 }
 

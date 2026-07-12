@@ -26,7 +26,8 @@ object RankingSystem {
         val active = items.filter { !it.deleted }
         val snapshot = TaskTree.resolve(active)
         val result = mutableMapOf<String, Int>()
-        val root = active.firstOrNull { it.id == DAY_ROOT_ID } ?: return result
+        val roots = ROOT_IDS_IN_EDITOR_ORDER.mapNotNull { id -> active.firstOrNull { it.id == id } }
+        if (roots.isEmpty()) return result
 
         fun hasLeaf(node: TodoItem): Boolean {
             return snapshot.requiredLeaves(node, now).isNotEmpty()
@@ -63,7 +64,12 @@ object RankingSystem {
             }
         }
 
-        distribute(root, TASK_POINT_POOL)
+        val eligibleRoots = roots.filter(::hasLeaf)
+        val totalWeight = eligibleRoots.sumOf { it.effectiveRarity.weight }
+        eligibleRoots.forEach { root ->
+            val share = if (totalWeight <= 0) 0.0 else TASK_POINT_POOL * root.effectiveRarity.weight / totalWeight
+            distribute(root, share)
+        }
         return result
     }
 

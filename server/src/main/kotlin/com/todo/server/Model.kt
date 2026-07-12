@@ -33,6 +33,8 @@ data class TodoItem(
     val kind: NodeKind,
     val explicitScheduledTimeMinutes: Int?,
     val effectiveScheduledTimeMinutes: Int,
+    val explicitScheduledDay: Int? = null,
+    val effectiveScheduledDay: Int? = null,
     val nextDueAt: Long?,
     val explicitRarity: TaskRarity?,
     val effectiveRarity: TaskRarity,

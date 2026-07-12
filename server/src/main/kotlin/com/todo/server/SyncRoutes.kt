@@ -32,6 +32,8 @@ fun Routing.syncRoutes() {
                             it[kind] = item.kind.name
                             it[explicitScheduledTimeMinutes] = item.explicitScheduledTimeMinutes
                             it[effectiveScheduledTimeMinutes] = item.effectiveScheduledTimeMinutes
+                            it[explicitScheduledDay] = item.explicitScheduledDay
+                            it[effectiveScheduledDay] = item.effectiveScheduledDay
                             it[nextDueAt] = item.nextDueAt
                             it[explicitRarity] = item.explicitRarity?.name
                             it[effectiveRarity] = item.effectiveRarity.name
@@ -56,6 +58,8 @@ fun Routing.syncRoutes() {
                             it[kind] = item.kind.name
                             it[explicitScheduledTimeMinutes] = item.explicitScheduledTimeMinutes
                             it[effectiveScheduledTimeMinutes] = item.effectiveScheduledTimeMinutes
+                            it[explicitScheduledDay] = item.explicitScheduledDay
+                            it[effectiveScheduledDay] = item.effectiveScheduledDay
                             it[nextDueAt] = item.nextDueAt
                             it[explicitRarity] = item.explicitRarity?.name
                             it[effectiveRarity] = item.effectiveRarity.name
@@ -124,6 +128,8 @@ fun Routing.syncRoutes() {
                             kind = NodeKind.valueOf(it[TodoTable.kind]),
                             explicitScheduledTimeMinutes = it[TodoTable.explicitScheduledTimeMinutes],
                             effectiveScheduledTimeMinutes = it[TodoTable.effectiveScheduledTimeMinutes],
+                            explicitScheduledDay = it[TodoTable.explicitScheduledDay],
+                            effectiveScheduledDay = it[TodoTable.effectiveScheduledDay],
                             nextDueAt = it[TodoTable.nextDueAt],
                             explicitRarity = it[TodoTable.explicitRarity]?.let(TaskRarity::valueOf),
                             effectiveRarity = TaskRarity.valueOf(it[TodoTable.effectiveRarity]),

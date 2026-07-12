@@ -110,6 +110,9 @@ import com.composables.icons.tabler.outline.Sparkles
 import com.composables.icons.tabler.outline.Trophy
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
+import com.todo.model.MONTH_ROOT_ID
+import com.todo.model.RootCadence
+import com.todo.model.WEEK_ROOT_ID
 import com.todo.model.DEFAULT_ICON
 import com.todo.model.NodeKind
 import com.todo.model.Rank
@@ -152,6 +155,8 @@ private data class EditorDialogState(
     val icon: String,
     val kind: NodeKind,
     val explicitMinutes: Int?,
+    val explicitDay: Int?,
+    val cadence: RootCadence,
     val explicitRarity: TaskRarity?,
     val explicitVanished: Boolean?,
     val hasChildren: Boolean = false,
@@ -188,8 +193,8 @@ fun TodoScreen(
     onMarkSuccess: (TodoItem) -> Unit,
     onMarkSkip: (TodoItem) -> Unit,
     onToggleExpanded: (String) -> Unit,
-    onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?, Boolean?) -> Unit,
-    onUpdateItem: (TodoItem, String, NodeKind, String, Int?, TaskRarity?, Boolean?, Boolean) -> Unit,
+    onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?, Boolean?, Int?) -> Unit,
+    onUpdateItem: (TodoItem, String, NodeKind, String, Int?, TaskRarity?, Boolean?, Boolean, Int?) -> Unit,
     onDeleteItem: (String) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     onSetRotationChild: (String, String) -> Unit,
@@ -209,8 +214,7 @@ fun TodoScreen(
             Column(Modifier.fillMaxSize()) {
                 if (uiState.mode == ScreenMode.MAIN) {
                     RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackWorld = null, onHomeWorld = null)
-                    RailRankModule(uiState.rankProgress, serif, mono)
-                    RailMainList(uiState.mainItems, onMarkSuccess, onMarkSkip, serif, sans, mono)
+                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, serif, sans, mono)
                 } else {
                     RailEditorWorldPager(
                         uiState = uiState,
@@ -224,7 +228,7 @@ fun TodoScreen(
                         onSettings = { activeSheet = RailSheet.Settings },
                         onToggleExpanded = onToggleExpanded,
                         onAddChild = { parent ->
-                            activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, NodeKind.TASK, null, null, null))
+                            activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, NodeKind.TASK, null, parent.item.effectiveScheduledDay, parent.cadence, null, null))
                         },
                         onDelete = onDeleteItem,
                         onEdit = { row ->
@@ -237,6 +241,8 @@ fun TodoScreen(
                                     icon = item.icon,
                                     kind = item.kind,
                                     explicitMinutes = item.explicitScheduledTimeMinutes,
+                                    explicitDay = item.explicitScheduledDay,
+                                    cadence = row.cadence,
                                     explicitRarity = item.explicitRarity,
                                     explicitVanished = item.explicitVanished,
                                     hasChildren = row.canExpand,
@@ -282,9 +288,9 @@ fun TodoScreen(
                     }
                     activeSheet = null
                 },
-                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, explicitVanished, rotationChildId, deleteChildren ->
-                    if (item == null) onAddItem(parentId ?: DAY_ROOT_ID, kind, title, icon, explicitMinutes, explicitRarity, explicitVanished)
-                    else onUpdateItem(item, title, kind, icon, explicitMinutes, explicitRarity, explicitVanished, deleteChildren)
+                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, explicitVanished, explicitDay, rotationChildId, deleteChildren ->
+                    if (item == null) onAddItem(parentId ?: DAY_ROOT_ID, kind, title, icon, explicitMinutes, explicitRarity, explicitVanished, explicitDay)
+                    else onUpdateItem(item, title, kind, icon, explicitMinutes, explicitRarity, explicitVanished, deleteChildren, explicitDay)
                     if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
                         onSetRotationChild(item.id, rotationChildId)
                     }
@@ -306,6 +312,24 @@ fun TodoScreen(
             is RailSheet.Hints -> RailHintsSheet(onDismiss = { activeSheet = null }, sans = sans)
             null -> Unit
         }
+    }
+}
+
+@Composable
+private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono) }
+        fun section(key: String, title: String, rows: List<MainTaskUi>) {
+            item(key = "header-$key") { Text(title, color = RailColors.dim, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 4.dp)) }
+            if (rows.isEmpty()) item(key = "empty-$key") { Text("No ${title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)) }
+            items(rows, key = { "$key:${it.item.id}:${it.item.nextDueAt}" }) { row ->
+                Box(Modifier.clickable { onMarkSuccess(row.item) }) { RailMainRow(row, serif, sans, mono) }
+            }
+        }
+        section("shared", "Shared", uiState.sharedItems)
+        section("daily", "Daily", uiState.rootMainItems[DAY_ROOT_ID].orEmpty())
+        section("weekly", "Weekly", uiState.rootMainItems[WEEK_ROOT_ID].orEmpty())
+        section("monthly", "Monthly", uiState.rootMainItems[MONTH_ROOT_ID].orEmpty())
     }
 }
 
@@ -1059,7 +1083,7 @@ private fun RailEditSheet(
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)?,
     onDismiss: () -> Unit,
     onDelete: (TodoItem?) -> Unit,
-    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?, Boolean?, String?, Boolean) -> Unit,
+    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?, Boolean?, Int?, String?, Boolean) -> Unit,
     sans: FontFamily,
     mono: FontFamily,
 ) {
@@ -1070,11 +1094,12 @@ private fun RailEditSheet(
     var hour by remember(state) { mutableIntStateOf(state.explicitMinutes?.div(60) ?: 7) }
     var minute by remember(state) { mutableIntStateOf(state.explicitMinutes?.rem(60) ?: 0) }
     var explicitMinutes by remember(state) { mutableStateOf(state.explicitMinutes) }
+    var explicitDay by remember(state) { mutableStateOf(state.explicitDay) }
     var rarity by remember(state) { mutableStateOf(state.explicitRarity) }
     var vanished by remember(state) { mutableStateOf(state.explicitVanished) }
     var rotationChildId by remember(state) { mutableStateOf(state.selectedRotationChildId) }
     var confirmDestructiveConversion by remember(state) { mutableStateOf(false) }
-    val isRoot = state.item?.id == DAY_ROOT_ID
+    val isRoot = state.item?.isFixedRoot == true
     val submit: (Boolean) -> Unit = { deleteChildren ->
         onConfirm(
             state.parentId,
@@ -1088,6 +1113,7 @@ private fun RailEditSheet(
             },
             rarity,
             vanished,
+            if (state.cadence == RootCadence.DAILY) null else explicitDay,
             rotationChildId,
             deleteChildren,
         )
@@ -1126,6 +1152,16 @@ private fun RailEditSheet(
                 FilterChip(selected = kind == NodeKind.TASK_FOLDER, onClick = { if (!isRoot) kind = NodeKind.TASK_FOLDER }, label = { Text("Task Folder") }, enabled = !isRoot, colors = railChipColors())
                 FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot, colors = railChipColors())
                 FilterChip(selected = kind == NodeKind.ROTATING_FOLDER, onClick = { if (!isRoot) kind = NodeKind.ROTATING_FOLDER }, label = { Text("Rotating") }, enabled = !isRoot, colors = railChipColors())
+            }
+            if (state.cadence != RootCadence.DAILY) {
+                RailTimeField(
+                    label = if (state.cadence == RootCadence.WEEKLY) "Weekday (1=Mon)" else "Day of month",
+                    value = explicitDay ?: 1,
+                    min = 1,
+                    max = if (state.cadence == RootCadence.WEEKLY) 7 else 31,
+                    onValueChange = { explicitDay = it },
+                    modifier = Modifier.width(180.dp),
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = vanished == false, onClick = { vanished = if (vanished == false && !isRoot) null else false }, label = { Text("Repeat") }, colors = railChipColors())

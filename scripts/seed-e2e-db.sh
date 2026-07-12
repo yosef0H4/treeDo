@@ -16,6 +16,8 @@ CREATE TABLE TodoItem (
     kind TEXT NOT NULL,
     explicitScheduledTimeMinutes INTEGER,
     effectiveScheduledTimeMinutes INTEGER NOT NULL,
+    explicitScheduledDay INTEGER,
+    effectiveScheduledDay INTEGER,
     nextDueAt INTEGER,
     explicitRarity TEXT,
     effectiveRarity TEXT NOT NULL,

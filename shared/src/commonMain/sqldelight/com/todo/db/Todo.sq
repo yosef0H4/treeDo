@@ -6,6 +6,8 @@ CREATE TABLE TodoItem (
     kind TEXT NOT NULL,
     explicitScheduledTimeMinutes INTEGER,
     effectiveScheduledTimeMinutes INTEGER NOT NULL,
+    explicitScheduledDay INTEGER,
+    effectiveScheduledDay INTEGER,
     nextDueAt INTEGER,
     explicitRarity TEXT,
     effectiveRarity TEXT NOT NULL,
@@ -44,6 +46,8 @@ INSERT OR REPLACE INTO TodoItem(
     kind,
     explicitScheduledTimeMinutes,
     effectiveScheduledTimeMinutes,
+    explicitScheduledDay,
+    effectiveScheduledDay,
     nextDueAt,
     explicitRarity,
     effectiveRarity,
@@ -61,7 +65,7 @@ INSERT OR REPLACE INTO TodoItem(
     updatedAt,
     syncedAt
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 deleteById:
 UPDATE TodoItem SET deleted = 1, updatedAt = ? WHERE id = ?;

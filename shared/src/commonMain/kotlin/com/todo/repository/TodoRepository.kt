@@ -34,7 +34,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         db.todoQueries.selectActiveItems()
             .asFlow()
             .mapToList(Dispatchers.Default)
-            .map { rows -> TaskTree.ensureDayRoot(rows.map { it.toDomain() }) }
+            .map { rows -> TaskTree.ensureRoots(rows.map { it.toDomain() }) }
 
     override suspend fun getById(id: String): TodoItem? = withContext(Dispatchers.Default) {
         db.todoQueries.selectById(id).executeAsOneOrNull()?.toDomain()
@@ -47,7 +47,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
     }
 
     override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
-        val current = TaskTree.ensureDayRoot(getAllItems())
+        val current = TaskTree.ensureRoots(getAllItems())
         val parent = item.parentId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
         if (parent?.kind == NodeKind.TASK) return@withContext
         if (item.kind == NodeKind.TASK && current.any { it.parentId == item.id && !it.deleted }) return@withContext
@@ -57,7 +57,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
     }
 
     override suspend fun softDeleteSubtree(id: String, now: Long) = withContext(Dispatchers.Default) {
-        val current = TaskTree.ensureDayRoot(getAllItems())
+        val current = TaskTree.ensureRoots(getAllItems())
         val ids = TaskTree.subtreeIds(current, id)
         current.forEach { item ->
             if (item.id in ids) {
@@ -119,7 +119,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
     override suspend fun ensureDayRoot() = withContext(Dispatchers.Default) {
         val now = Clock.System.now().toEpochMilliseconds()
         val items = db.todoQueries.selectAllIncludingDeleted().executeAsList().map { it.toDomain() }
-        val ensured = TaskTree.ensureDayRoot(items, now)
+        val ensured = TaskTree.ensureRoots(items, now)
         ensured.forEach { upsertRaw(it) }
     }
 
@@ -132,6 +132,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
             kind = item.kind.name,
             explicitScheduledTimeMinutes = item.explicitScheduledTimeMinutes?.toLong(),
             effectiveScheduledTimeMinutes = item.effectiveScheduledTimeMinutes.toLong(),
+            explicitScheduledDay = item.explicitScheduledDay?.toLong(),
+            effectiveScheduledDay = item.effectiveScheduledDay?.toLong(),
             nextDueAt = item.nextDueAt,
             explicitRarity = item.explicitRarity?.name,
             effectiveRarity = item.effectiveRarity.name,
@@ -159,6 +161,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         kind = runCatching { NodeKind.valueOf(kind) }.getOrDefault(NodeKind.TASK),
         explicitScheduledTimeMinutes = explicitScheduledTimeMinutes?.toInt(),
         effectiveScheduledTimeMinutes = effectiveScheduledTimeMinutes.toInt(),
+        explicitScheduledDay = explicitScheduledDay?.toInt(),
+        effectiveScheduledDay = effectiveScheduledDay?.toInt(),
         nextDueAt = nextDueAt,
         explicitRarity = explicitRarity?.let { runCatching { TaskRarity.valueOf(it) }.getOrNull() },
         effectiveRarity = runCatching { TaskRarity.valueOf(effectiveRarity) }.getOrDefault(TaskRarity.RARE),

@@ -1,6 +1,8 @@
 package com.todo.model
 
 import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
@@ -11,6 +13,42 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 
 object RecurringTaskScheduler {
+    fun nextDueAt(cadence: RootCadence, scheduledDay: Int?, scheduledTimeMinutes: Int, nowMillis: Long = Clock.System.now().toEpochMilliseconds(), timeZone: TimeZone = TimeZone.currentSystemDefault()): Long {
+        val now = Instant.fromEpochMilliseconds(nowMillis)
+        val localNow = now.toLocalDateTime(timeZone)
+        fun at(date: LocalDate) = date.atTime(localTimeFromMinutes(scheduledTimeMinutes)).toInstant(timeZone).toEpochMilliseconds()
+        return when (cadence) {
+            RootCadence.DAILY -> nextDueAt(scheduledTimeMinutes, nowMillis, timeZone)
+            RootCadence.WEEKLY -> {
+                val target = DayOfWeek.entries[(scheduledDay ?: 1).coerceIn(1, 7) - 1]
+                var date = localNow.date
+                while (date.dayOfWeek != target || at(date) <= nowMillis) date = date.plus(1, DateTimeUnit.DAY)
+                at(date)
+            }
+            RootCadence.MONTHLY -> {
+                val target = (scheduledDay ?: 1).coerceIn(1, 31)
+                var date = dateInMonth(localNow.date.year, localNow.date.monthNumber, target)
+                if (at(date) <= nowMillis) {
+                    val next = localNow.date.plus(1, DateTimeUnit.MONTH)
+                    date = dateInMonth(next.year, next.monthNumber, target)
+                }
+                at(date)
+            }
+        }
+    }
+
+    fun advance(cadence: RootCadence, scheduledDay: Int?, scheduledTimeMinutes: Int, fromDueAtMillis: Long, timeZone: TimeZone = TimeZone.currentSystemDefault()): Long {
+        val date = Instant.fromEpochMilliseconds(fromDueAtMillis).toLocalDateTime(timeZone).date
+        return when (cadence) {
+            RootCadence.DAILY -> advanceToNextDay(scheduledTimeMinutes, fromDueAtMillis, timeZone)
+            RootCadence.WEEKLY -> date.plus(7, DateTimeUnit.DAY).atTime(localTimeFromMinutes(scheduledTimeMinutes)).toInstant(timeZone).toEpochMilliseconds()
+            RootCadence.MONTHLY -> {
+                val next = date.plus(1, DateTimeUnit.MONTH)
+                dateInMonth(next.year, next.monthNumber, (scheduledDay ?: date.dayOfMonth).coerceIn(1, 31))
+                    .atTime(localTimeFromMinutes(scheduledTimeMinutes)).toInstant(timeZone).toEpochMilliseconds()
+            }
+        }
+    }
     fun nextDueAt(
         scheduledTimeMinutes: Int,
         nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
@@ -49,6 +87,13 @@ object RecurringTaskScheduler {
             nextDueAt = advanceToNextDay(item.effectiveScheduledTimeMinutes, nextDueAt, timeZone)
         }
         return item.copy(nextDueAt = nextDueAt, updatedAt = nowMillis)
+    }
+
+    private fun dateInMonth(year: Int, month: Int, targetDay: Int): LocalDate {
+        var date = LocalDate(year, month, 1)
+        val nextMonth = date.plus(1, DateTimeUnit.MONTH)
+        val last = nextMonth.plus(-1, DateTimeUnit.DAY).dayOfMonth
+        return LocalDate(year, month, targetDay.coerceAtMost(last))
     }
 
     fun minutesFromHourMinute(hour: Int, minute: Int): Int = hour * 60 + minute

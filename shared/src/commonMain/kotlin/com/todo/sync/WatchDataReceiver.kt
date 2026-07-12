@@ -9,7 +9,7 @@ import kotlin.time.Clock
 
 class WatchDataReceiver(private val repo: TodoStore) {
     suspend fun applyItems(items: List<TodoItem>) {
-        repo.replaceAll(TaskTree.ensureDayRoot(items))
+        repo.replaceAll(TaskTree.ensureRoots(items))
     }
 }
 
@@ -29,7 +29,7 @@ class WatchActionHandler(
 
     private suspend fun advanceLocally(item: TodoItem, outcomeType: RankingSystem.OutcomeType) {
         val now = Clock.System.now().toEpochMilliseconds()
-        val allItems = TaskTree.ensureDayRoot(repo.getAllItems(), now)
+        val allItems = TaskTree.ensureRoots(repo.getAllItems(), now)
         val current = allItems.firstOrNull { it.id == item.id } ?: return
         val basePoints = RankingSystem.basePointsByTask(allItems)[item.id] ?: 0
         val settings = repo.getSettings()
