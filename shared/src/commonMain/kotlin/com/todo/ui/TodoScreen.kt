@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -429,18 +430,33 @@ private fun RailMainSwipeRow(
             when {
                 value == SwipeToDismissBoxValue.Settled || pendingOutcome != null -> false
                 else -> {
+                    // Capture while the task is still in its resting layout position. By the
+                    // time the confirmation delay ends, the swipe has moved it off-screen.
+                    val completionOrigin = if (value == SwipeToDismissBoxValue.StartToEnd) {
+                        effects?.completionOrigin(rowCoordinates)
+                    } else null
                     pendingOutcome = value
                     actionScope.launch {
-                        delay(1_000)
                         when (value) {
                             SwipeToDismissBoxValue.StartToEnd -> {
-                                effects?.launchCompletion(rowCoordinates, rarityColor, density)
+                                if (effects != null && completionOrigin != null) {
+                                    effects.launchCompletion(completionOrigin, rarityColor, density)
+                                    // Keep the task occurrence and its score unchanged while its
+                                    // points are visibly travelling; commit as they reach the ring.
+                                    delay(COMPLETION_EFFECT_DURATION_MILLIS)
+                                }
                                 onMarkSuccess(row.item)
                             }
-                            SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
+                            SwipeToDismissBoxValue.EndToStart -> {
+                                delay(1_000)
+                                onMarkSkip(row.item)
+                            }
                             SwipeToDismissBoxValue.Settled -> Unit
                         }
                     }
+                    // Accept the anchor transition so crossing the threshold finishes the motion
+                    // all the way to that edge. The exposed check/skip background is the locked,
+                    // committed state until the occurrence is replaced.
                     true
                 }
             }
@@ -448,6 +464,9 @@ private fun RailMainSwipeRow(
     )
     SwipeToDismissBox(
         state = dismissState,
+        // Crossing either threshold commits exactly one outcome. Lock the anchored drag until
+        // that occurrence is replaced so the pending task cannot be pulled/spammed repeatedly.
+        gesturesEnabled = pendingOutcome == null,
         backgroundContent = {
             val reveal by animateColorAsState(
                 when (dismissState.targetValue) {
@@ -479,8 +498,8 @@ private fun RailMainSwipeRow(
 /**
  * Single control bar at the very bottom edge — everything is thumb-reachable per the
  * reachability rule. Undo/redo are the most-used controls, so they sit large on the right
- * where the thumb rests; navigation and low-frequency chrome (back/home, sync, settings,
- * mode toggle) line up on the left.
+ * where the thumb rests. Persistent chrome keeps fixed leftmost slots so entering a folder
+ * never shifts Refresh or Settings; contextual back/home actions appear after them.
  */
 @Composable
 private fun RailBottomBar(
@@ -497,16 +516,6 @@ private fun RailBottomBar(
         Modifier.fillMaxWidth().elementScrim().padding(horizontal = 10.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBackWorld != null) {
-            IconButton(onClick = onBackWorld, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to parent folder", tint = RailColors.text, modifier = Modifier.size(20.dp))
-            }
-        }
-        if (onHomeWorld != null) {
-            IconButton(onClick = onHomeWorld, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.Home, "Return to base tree", tint = RailColors.text, modifier = Modifier.size(20.dp))
-            }
-        }
         IconButton(onClick = onSync, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp))
         }
@@ -520,6 +529,16 @@ private fun RailBottomBar(
                 tint = RailColors.text,
                 modifier = Modifier.size(20.dp),
             )
+        }
+        if (onBackWorld != null) {
+            IconButton(onClick = onBackWorld, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to parent folder", tint = RailColors.text, modifier = Modifier.size(20.dp))
+            }
+        }
+        if (onHomeWorld != null) {
+            IconButton(onClick = onHomeWorld, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Default.Home, "Return to base tree", tint = RailColors.text, modifier = Modifier.size(20.dp))
+            }
         }
         Spacer(Modifier.weight(1f))
         IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(56.dp)) {
@@ -680,17 +699,6 @@ private fun rankAccent(rank: Rank): Color = when (rank) {
     Rank.GRAND_MASTER -> Color(0xFFF0D48A)
 }
 
-private fun groupThousands(value: Int): String {
-    val digits = value.toString()
-    val sb = StringBuilder()
-    for ((i, c) in digits.withIndex()) {
-        val fromEnd = digits.length - i
-        if (i > 0 && fromEnd % 3 == 0) sb.append(',')
-        sb.append(c)
-    }
-    return sb.toString()
-}
-
 /**
  * Non-interactive display module: circular progress ring for the current rank.
  * Static information only — no clickable affordances — so it can live in the
@@ -713,7 +721,11 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
         }
     }
     Column(
-        Modifier.fillMaxWidth().elementScrim().padding(top = 6.dp, bottom = 18.dp),
+        Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .elementScrim()
+            .padding(top = 12.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -758,12 +770,6 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
                 Text("${(rankProgress.progress * 100).toInt()}%", color = RailColors.faint, fontFamily = mono, fontSize = 11.sp)
             }
         }
-        Text(
-            "${groupThousands(rankProgress.mmrRemaining)} MMR to next rank",
-            color = RailColors.dim,
-            fontFamily = mono,
-            fontSize = 12.sp,
-        )
     }
 }
 

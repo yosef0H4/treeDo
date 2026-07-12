@@ -16,7 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -28,6 +28,7 @@ private const val FLIGHT_MILLIS = 650f
 private const val MAX_DELAY_MILLIS = 320f
 private const val SCATTER_PHASE = 0.22f
 private const val START_UNSET = Long.MIN_VALUE
+internal const val COMPLETION_EFFECT_DURATION_MILLIS = 970L
 
 /**
  * One task-completion burst: a handful of sparks in the task's rarity color that scatter from
@@ -54,12 +55,13 @@ internal class ParticleBurst(
         }
     }
 
-    val totalNanos: Long = ((FLIGHT_MILLIS + MAX_DELAY_MILLIS) * 1_000_000L).toLong()
+    val totalNanos: Long = COMPLETION_EFFECT_DURATION_MILLIS * 1_000_000L
 }
 
 internal class CompletionEffectState {
     val bursts = mutableStateListOf<ParticleBurst>()
     var frameNanos by mutableLongStateOf(0L)
+    var overlayOriginInRoot: Offset = Offset.Zero
 
     /** Bumped once per burst when its sparks reach the ring — drives the ring's arrival pulse. */
     var arrivalTick by mutableIntStateOf(0)
@@ -95,7 +97,10 @@ internal fun CompletionEffectOverlay(state: CompletionEffectState, modifier: Mod
         }
     }
     Box(
-        modifier.fillMaxSize().drawBehind {
+        modifier
+            .fillMaxSize()
+            .onGloballyPositioned { state.overlayOriginInRoot = it.boundsInRoot().topLeft }
+            .drawBehind {
             val now = state.frameNanos
             state.bursts.forEach { burst -> drawBurst(burst, now) }
         },
@@ -147,13 +152,23 @@ internal class RailEffects {
     /** Read only at launch time — plain fields, no recomposition involved. */
     var ringCenter: Offset? = null
 
-    fun launchCompletion(rowCoordinates: LayoutCoordinates?, color: Color, density: Float) {
-        val coords = rowCoordinates?.takeIf { it.isAttached } ?: return
+    /** Capture before the swipe moves or disposes the row. */
+    fun completionOrigin(rowCoordinates: LayoutCoordinates?): Offset? {
+        val coords = rowCoordinates?.takeIf { it.isAttached } ?: return null
         val bounds = coords.boundsInRoot()
-        val start = Offset(bounds.left + bounds.width * 0.12f, bounds.center.y)
+        return bounds.center
+    }
+
+    fun launchCompletion(startInRoot: Offset?, color: Color, density: Float) {
+        val start = startInRoot ?: return
         // Ring scrolled away (or not yet placed): send the sparks off the top edge instead.
-        val rootWidth = coords.findRootCoordinates().size.width.toFloat()
-        val end = ringCenter ?: Offset(rootWidth / 2f, -40f * density)
-        completion.launch(start, end, color, density)
+        val overlayOrigin = completion.overlayOriginInRoot
+        val endInRoot = ringCenter ?: Offset(start.x, overlayOrigin.y - 40f * density)
+        completion.launch(
+            start = start - overlayOrigin,
+            end = endInRoot - overlayOrigin,
+            color = color,
+            density = density,
+        )
     }
 }
