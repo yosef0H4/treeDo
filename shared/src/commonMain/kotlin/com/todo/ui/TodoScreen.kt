@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,6 +94,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -200,6 +202,7 @@ fun TodoScreen(
     onSetRotationChild: (String, String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
     onSetFocusedEditorRoot: (String?) -> Unit,
+    onNavigateEditorPath: (String) -> Unit,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
 ) {
     var activeSheet by remember { mutableStateOf<RailSheet?>(null) }
@@ -214,7 +217,7 @@ fun TodoScreen(
             Column(Modifier.fillMaxSize()) {
                 if (uiState.mode == ScreenMode.MAIN) {
                     RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackWorld = null, onHomeWorld = null)
-                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, serif, sans, mono)
+                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot(rootId); onToggleMode() }, serif, sans, mono)
                 } else {
                     RailEditorWorldPager(
                         uiState = uiState,
@@ -225,6 +228,7 @@ fun TodoScreen(
                         },
                         onSync = onSync,
                         onToggleMode = onToggleMode,
+                        onNavigateEditorPath = onNavigateEditorPath,
                         onSettings = { activeSheet = RailSheet.Settings },
                         onToggleExpanded = onToggleExpanded,
                         onAddChild = { parent ->
@@ -245,7 +249,7 @@ fun TodoScreen(
                                     cadence = row.cadence,
                                     explicitRarity = item.explicitRarity,
                                     explicitVanished = item.explicitVanished,
-                                    hasChildren = row.canExpand,
+                                    hasChildren = row.hasChildren,
                                     rotationChildren = row.rotationChildOptions,
                                     selectedRotationChildId = row.selectedRotationChildId,
                                 ),
@@ -268,7 +272,7 @@ fun TodoScreen(
                 activeRoot == null -> emptyList()
                 else -> worldStack.indexOf(activeRoot).takeIf { it >= 0 }
                     ?.let { worldStack.take(it + 1) }
-                    ?: worldStack
+                    ?: listOf(activeRoot)
             }
         }
 
@@ -316,20 +320,110 @@ fun TodoScreen(
 }
 
 @Composable
-private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
+private fun RailEditorPathInput(path: String, error: String?, onSubmit: (String) -> Unit) {
+    var text by remember(path) { mutableStateOf(path) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text("Path") },
+        isError = error != null,
+        supportingText = error?.let { { Text(it) } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onSubmit(text) }),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        colors = railFieldColors(),
+    )
+}
+
+@Composable
+private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono) }
-        fun section(key: String, title: String, rows: List<MainTaskUi>) {
-            item(key = "header-$key") { Text(title, color = RailColors.dim, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 4.dp)) }
+        fun section(key: String, title: String, rootId: String?, rows: List<MainTaskUi>) {
+            item(key = "header-$key") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 20.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(title, color = RailColors.dim, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    rootId?.let { id ->
+                        IconButton(onClick = { onOpenRoot(id) }) {
+                            Icon(Icons.Default.Edit, "Edit $title tree", tint = RailColors.dim)
+                        }
+                    }
+                }
+            }
             if (rows.isEmpty()) item(key = "empty-$key") { Text("No ${title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)) }
             items(rows, key = { "$key:${it.item.id}:${it.item.nextDueAt}" }) { row ->
-                Box(Modifier.clickable { onMarkSuccess(row.item) }) { RailMainRow(row, serif, sans, mono) }
+                RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono)
             }
         }
-        section("shared", "Shared", uiState.sharedItems)
-        section("daily", "Daily", uiState.rootMainItems[DAY_ROOT_ID].orEmpty())
-        section("weekly", "Weekly", uiState.rootMainItems[WEEK_ROOT_ID].orEmpty())
-        section("monthly", "Monthly", uiState.rootMainItems[MONTH_ROOT_ID].orEmpty())
+        section("shared", "Shared", null, uiState.sharedItems)
+        section("daily", "Daily", DAY_ROOT_ID, uiState.rootMainItems[DAY_ROOT_ID].orEmpty())
+        section("weekly", "Weekly", WEEK_ROOT_ID, uiState.rootMainItems[WEEK_ROOT_ID].orEmpty())
+        section("monthly", "Monthly", MONTH_ROOT_ID, uiState.rootMainItems[MONTH_ROOT_ID].orEmpty())
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RailMainSwipeRow(
+    row: MainTaskUi,
+    onMarkSuccess: (TodoItem) -> Unit,
+    onMarkSkip: (TodoItem) -> Unit,
+    serif: FontFamily,
+    sans: FontFamily,
+    mono: FontFamily,
+) {
+    var pendingOutcome by remember(row.item.id, row.item.nextDueAt) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
+    val actionScope = rememberCoroutineScope()
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when {
+                value == SwipeToDismissBoxValue.Settled || pendingOutcome != null -> false
+                else -> {
+                    pendingOutcome = value
+                    actionScope.launch {
+                        delay(1_000)
+                        when (value) {
+                            SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
+                            SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
+                            SwipeToDismissBoxValue.Settled -> Unit
+                        }
+                    }
+                    true
+                }
+            }
+        },
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val reveal by animateColorAsState(
+                when (dismissState.targetValue) {
+                    SwipeToDismissBoxValue.StartToEnd -> RailColors.green.copy(alpha = 0.18f)
+                    SwipeToDismissBoxValue.EndToStart -> RailColors.faint.copy(alpha = 0.18f)
+                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                },
+                label = "swipeReveal",
+            )
+            Box(
+                Modifier.fillMaxSize().background(reveal).padding(horizontal = 24.dp),
+                contentAlignment = when (dismissState.targetValue) {
+                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                    else -> Alignment.CenterEnd
+                },
+            ) {
+                if (dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd) {
+                    Icon(Icons.Default.Check, "Success", tint = RailColors.green, modifier = Modifier.size(24.dp))
+                } else if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) {
+                    Icon(Icons.Default.SkipNext, "Skip", tint = RailColors.dim, modifier = Modifier.size(24.dp))
+                }
+            }
+        },
+    ) {
+        Box(Modifier.elementScrim()) { RailMainRow(row, serif, sans, mono) }
     }
 }
 
@@ -375,6 +469,7 @@ private fun RailEditorWorldPager(
     onWorldStackChange: (List<String>) -> Unit,
     onSync: () -> Unit,
     onToggleMode: () -> Unit,
+    onNavigateEditorPath: (String) -> Unit,
     onSettings: () -> Unit,
     onToggleExpanded: (String) -> Unit,
     onAddChild: (EditorTaskUi) -> Unit,
@@ -437,6 +532,7 @@ private fun RailEditorWorldPager(
                     uiState = uiState.copy(editorItems = stagedRows, focusedEditorRootId = stagedRoot),
                     onSync = onSync,
                     onToggleMode = onToggleMode,
+                    onNavigateEditorPath = onNavigateEditorPath,
                     onSettings = onSettings,
                     onBackWorld = null,
                     onHomeWorld = null,
@@ -460,6 +556,7 @@ private fun RailEditorWorldPager(
                 uiState = uiState.copy(editorItems = currentRows, focusedEditorRootId = currentRootId),
                 onSync = onSync,
                 onToggleMode = onToggleMode,
+                onNavigateEditorPath = onNavigateEditorPath,
                 onSettings = onSettings,
                 onBackWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(worldStack.dropLast(1)) } } else null,
                 onHomeWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(emptyList()) } } else null,
@@ -485,6 +582,7 @@ private fun EditorWorldPage(
     uiState: UiState,
     onSync: () -> Unit,
     onToggleMode: () -> Unit,
+    onNavigateEditorPath: (String) -> Unit,
     onSettings: () -> Unit,
     onBackWorld: (() -> Unit)?,
     onHomeWorld: (() -> Unit)?,
@@ -502,6 +600,11 @@ private fun EditorWorldPage(
     modifier: Modifier,
 ) = Column(modifier) {
     RailTopBar(uiState, onSync, onToggleMode, onSettings, onBackWorld, onHomeWorld)
+    RailEditorPathInput(
+        path = uiState.editorLocationPath,
+        error = uiState.editorPathError,
+        onSubmit = onNavigateEditorPath,
+    )
     RailEditorTree(uiState, onToggleExpanded, onAddChild, onDelete, onEdit, onMoveItem, onForwardDrag, onBackDrag, onDragEnd, serif, sans, mono)
 }
 

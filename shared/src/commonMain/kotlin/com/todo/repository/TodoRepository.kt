@@ -51,6 +51,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         val parent = item.parentId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
         if (parent?.kind == NodeKind.TASK) return@withContext
         if (item.kind == NodeKind.TASK && current.any { it.parentId == item.id && !it.deleted }) return@withContext
+        if (TaskTree.hasSiblingTitle(current, item.parentId, item.title, excludingId = item.id)) return@withContext
         val merged = current.filterNot { it.id == item.id } + item
         val recomputed = TaskTree.recompute(merged)
         recomputed.forEach { upsertRaw(it) }

@@ -40,5 +40,6 @@ fun TodoApp(viewModel: TodoListViewModel, initialMode: ScreenMode? = null) {
         onSetRotationChild = viewModel::setRotationChild,
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
         onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
+        onNavigateEditorPath = viewModel::navigateEditorPath,
     )
 }

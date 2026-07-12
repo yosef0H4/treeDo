@@ -14,9 +14,46 @@ data class TreeNodeRow(
     val depth: Int,
     val isLeafTask: Boolean,
     val canExpand: Boolean,
+    val hasChildren: Boolean = false,
 )
 
 object TaskTree {
+    fun normalizedTitle(title: String): String = title.trim().lowercase()
+
+    fun hasSiblingTitle(items: List<TodoItem>, parentId: String?, title: String, excludingId: String? = null): Boolean =
+        items.any { item -> !item.deleted && item.parentId == parentId && item.id != excludingId && normalizedTitle(item.title) == normalizedTitle(title) }
+
+    fun editorLocationPath(items: List<TodoItem>, focusedId: String?): String {
+        if (focusedId == null) return "./"
+        val nodes = pathToRoot(items, focusedId)
+        val names = nodes.mapNotNull { node ->
+            when (node.id) {
+                MONTH_ROOT_ID -> "monthly"
+                WEEK_ROOT_ID -> "weekly"
+                DAY_ROOT_ID -> "daily"
+                else -> node.title.takeIf { it.isNotBlank() }
+            }
+        }
+        return "./${names.joinToString("/")}/"
+    }
+
+    fun resolveEditorPath(items: List<TodoItem>, rawPath: String): String? {
+        val cleaned = rawPath.trim().removePrefix("./").trim('/')
+        if (cleaned.isEmpty()) return null
+        val segments = cleaned.split('/').filter(String::isNotBlank)
+        val rootId = when (segments.first().lowercase()) {
+            "monthly", "month" -> MONTH_ROOT_ID
+            "weekly", "week" -> WEEK_ROOT_ID
+            "daily", "day" -> DAY_ROOT_ID
+            else -> return null
+        }
+        var current = items.firstOrNull { it.id == rootId && !it.deleted } ?: return null
+        segments.drop(1).forEach { segment ->
+            current = items.singleOrNull { !it.deleted && it.parentId == current.id && normalizedTitle(it.title) == normalizedTitle(segment) } ?: return null
+            if (current.kind == NodeKind.TASK && segment != segments.last()) return null
+        }
+        return current.id.takeIf { current.kind != NodeKind.TASK }
+    }
     /** Indexed, cycle-safe view of the task tree used by display, scoring, and mutations. */
     class ResolvedTaskTree internal constructor(items: List<TodoItem>) {
         val activeItems = items.filterNot { it.deleted }
@@ -288,12 +325,20 @@ object TaskTree {
                 if (item.isExpanded || forceExpanded) {
                     walk(item.id, depth + 1)
                 }
-                rows += TreeNodeRow(item = item, depth = depth, isLeafTask = isLeafTask, canExpand = children.isNotEmpty())
+                rows += TreeNodeRow(
+                    item = item,
+                    depth = depth,
+                    isLeafTask = isLeafTask,
+                    // An empty container is still navigable: entering it is how users add its
+                    // first child. Persisted expansion remains a separate tree concern.
+                    canExpand = item.kind != NodeKind.TASK,
+                    hasChildren = children.isNotEmpty(),
+                )
             }
         }
 
         val focusedRoot = focusedRootId?.let(byId::get)?.takeIf { candidate ->
-            candidate.id !in ROOT_IDS_IN_EDITOR_ORDER && byParent[candidate.id].orEmpty().isNotEmpty()
+            candidate.kind != NodeKind.TASK
         }
         if (focusedRoot == null) {
             walk(null, 0)
@@ -305,6 +350,7 @@ object TaskTree {
                 depth = 0,
                 isLeafTask = false,
                 canExpand = true,
+                hasChildren = byParent[focusedRoot.id].orEmpty().isNotEmpty(),
             )
         }
         return rows
@@ -313,7 +359,9 @@ object TaskTree {
     fun validFocusedEditorRootId(items: List<TodoItem>, candidateId: String?): String? =
         candidateId?.takeIf { id ->
             val active = items.filterNot { it.deleted }
-            id != DAY_ROOT_ID && active.any { it.id == id } && active.any { it.parentId == id }
+            active.firstOrNull { it.id == id }?.let { candidate ->
+                candidate.kind != NodeKind.TASK
+            } == true
         }
 
     private val URGENCY_COMPARATOR: Comparator<TodoItem> =

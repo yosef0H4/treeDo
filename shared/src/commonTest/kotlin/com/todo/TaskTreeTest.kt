@@ -11,6 +11,21 @@ import kotlin.test.assertTrue
 
 class TaskTreeTest {
     @Test
+    fun siblingTitlesAreCaseInsensitiveButPathsRemainScopedToTheirParent() {
+        val month = testNode("month-work", parentId = com.todo.model.MONTH_ROOT_ID, title = "Workout")
+        val day = testNode("day-work", parentId = com.todo.model.DAY_ROOT_ID, title = "Workout")
+        val items = TaskTree.ensureRoots(listOf(month, day), now = 1)
+
+        assertTrue(TaskTree.hasSiblingTitle(items, com.todo.model.DAY_ROOT_ID, " workout "))
+        assertFalse(TaskTree.hasSiblingTitle(items, com.todo.model.WEEK_ROOT_ID, "Workout"))
+        assertEquals("day-work", TaskTree.resolveEditorPath(items, "./daily/workout/"))
+        assertEquals("month-work", TaskTree.resolveEditorPath(items, "./monthly/WORKOUT/"))
+        assertEquals(null, TaskTree.resolveEditorPath(items, "./weekly/workout/"))
+        assertEquals("./daily/Workout/", TaskTree.editorLocationPath(items, "day-work"))
+        assertEquals("./", TaskTree.editorLocationPath(items, null))
+    }
+
+    @Test
     fun dayIsConcreteRepeatingTaskFolderAndVanishedInheritsThroughContainers() {
         val folder = testNode("folder").copy(explicitVanished = true)
         val taskFolder = testTask("unit", parentId = "folder").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null)
@@ -268,6 +283,25 @@ class TaskTreeTest {
         listOf(null, "missing", "leaf").forEach { rootId ->
             assertEquals(base, TaskTree.visibleEditorRows(items, rootId).map { it.item.id })
             assertEquals(null, TaskTree.validFocusedEditorRootId(items, rootId))
+        }
+    }
+
+    @Test
+    fun emptyContainersAreImmediatelyOpenableForAddingTheirFirstChild() {
+        val items = TaskTree.ensureDayRoot(
+            listOf(
+                testNode("empty-folder"),
+                testTask("empty-task-folder").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null),
+                rotating("empty-rotation", null),
+            ),
+            now = 1,
+        )
+        listOf("empty-folder", "empty-task-folder", "empty-rotation").forEach { id ->
+            assertEquals(id, TaskTree.validFocusedEditorRootId(items, id))
+            val world = TaskTree.visibleEditorRows(items, id)
+            assertEquals(listOf(id), world.map { it.item.id })
+            assertTrue(world.single().canExpand)
+            assertFalse(world.single().hasChildren)
         }
     }
 

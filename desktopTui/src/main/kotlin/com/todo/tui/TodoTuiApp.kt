@@ -20,11 +20,13 @@ import com.jakewharton.mosaic.ui.TextStyle
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
 import com.todo.model.DEFAULT_ICON
+import com.todo.model.MONTH_ROOT_ID
 import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
+import com.todo.model.WEEK_ROOT_ID
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
 import com.todo.viewmodel.RotationChildUi
@@ -57,6 +59,7 @@ internal sealed interface InputMode {
     ) : InputMode
     /** The only path that permits a populated container to become an actionable task. */
     data class ConfirmingTaskConversion(val editing: EditingItem) : InputMode
+    data class EditingPath(val path: String, val error: String? = null) : InputMode
     data class EditingSettings(
         val rankTargetMmr: String,
         val selectedField: SettingsField = SettingsField.RankTarget,
@@ -72,8 +75,6 @@ internal enum class EditorField { Title, Kind, Rotation, Timeout, Rarity, Vanish
 internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
-private data class TuiWorld(val id: String, val title: String)
-
 private fun rankGlyph(rank: com.todo.model.Rank): String = when (rank) {
     com.todo.model.Rank.BRONZE -> "○"
     com.todo.model.Rank.SILVER -> "◇"
@@ -90,21 +91,11 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
     var selectedIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf<InputMode>(InputMode.Browsing) }
     var pendingMainAction by remember { mutableStateOf<PendingMainAction?>(null) }
-    var worldStack by remember { mutableStateOf(emptyList<TuiWorld>()) }
     var selectedItemId by remember { mutableStateOf<String?>(null) }
     val actionScope = rememberCoroutineScope()
     val mainItems = uiState.mainItems
     val editorItems = uiState.editorItems
     val currentSize = if (uiState.mode == ScreenMode.MAIN) mainItems.size else editorItems.size
-    LaunchedEffect(uiState.focusedEditorRootId) {
-        val activeRoot = uiState.focusedEditorRootId
-        worldStack = when {
-            activeRoot == null -> emptyList()
-            else -> worldStack.indexOfFirst { it.id == activeRoot }.takeIf { it >= 0 }
-                ?.let { worldStack.take(it + 1) }
-                ?: worldStack
-        }
-    }
     LaunchedEffect(editorItems, selectedItemId) {
         selectedItemId?.let { id ->
             editorItems.indexOfFirst { it.item.id == id }.takeIf { it >= 0 }?.let { selectedIndex = it }
@@ -118,7 +109,9 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             screenMode = uiState.mode,
             selectedMainItem = mainItems.getOrNull(selectedIndex)?.item,
             selectedEditorItem = editorItems.getOrNull(selectedIndex)?.item,
-            selectedEditorCanOpen = editorItems.getOrNull(selectedIndex)?.canExpand == true,
+            selectedEditorCanOpen = editorItems.getOrNull(selectedIndex)?.let { row ->
+                row.canExpand || row.item.id in setOf(MONTH_ROOT_ID, WEEK_ROOT_ID, DAY_ROOT_ID)
+            } == true,
             onModeChange = { mode = it },
             onMove = { delta ->
                 selectedIndex = (selectedIndex + delta).coerceIn(0, (currentSize - 1).coerceAtLeast(0))
@@ -150,10 +143,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             },
             onDelete = {
                 editorItems.getOrNull(selectedIndex)?.item?.let { item ->
-                    if (item.id == worldStack.lastOrNull()?.id) {
-                        worldStack = worldStack.dropLast(1)
-                        viewModel.setFocusedEditorRoot(worldStack.lastOrNull()?.id)
-                    }
+                    if (item.id == uiState.focusedEditorRootId) viewModel.backFocusedEditorRoot()
                     viewModel.deleteItem(item.id)
                 }
             },
@@ -219,25 +209,32 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     }
                 }
             },
-            editorWorldOpen = worldStack.isNotEmpty(),
+            editorWorldOpen = uiState.focusedEditorRootId != null,
             onOpenWorld = {
-                editorItems.getOrNull(selectedIndex)?.takeIf { it.canExpand }?.let { row ->
-                    worldStack = worldStack + TuiWorld(row.item.id, row.item.title)
+                editorItems.getOrNull(selectedIndex)?.takeIf { row ->
+                    row.canExpand || row.item.id in setOf(MONTH_ROOT_ID, WEEK_ROOT_ID, DAY_ROOT_ID)
+                }?.let { row ->
                     selectedItemId = row.item.id
                     viewModel.setFocusedEditorRoot(row.item.id)
                 }
             },
             onBackWorld = {
-                worldStack.lastOrNull()?.let { exited ->
-                    worldStack = worldStack.dropLast(1)
-                    selectedItemId = exited.id
-                    viewModel.setFocusedEditorRoot(worldStack.lastOrNull()?.id)
-                }
+                selectedItemId = uiState.focusedEditorRootId
+                viewModel.backFocusedEditorRoot()
             },
             onHomeWorld = {
-                selectedItemId = worldStack.lastOrNull()?.id
-                worldStack = emptyList()
+                selectedItemId = uiState.focusedEditorRootId
                 viewModel.setFocusedEditorRoot(null)
+            },
+            onStartPathInput = { mode = InputMode.EditingPath(uiState.editorLocationPath) },
+            onSubmitPath = { rawPath ->
+                viewModel.navigateEditorPath(rawPath)
+                mode = InputMode.Browsing
+                selectedItemId = null
+            },
+            onFocusRoot = { rootId ->
+                selectedItemId = rootId
+                viewModel.setFocusedEditorRoot(rootId)
             },
         ),
     ) {
@@ -250,6 +247,11 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
         when (val currentMode = mode) {
             is InputMode.EditingItem -> renderEditorForm(currentMode)
             is InputMode.ConfirmingTaskConversion -> renderTaskConversionWarning(currentMode.editing)
+            is InputMode.EditingPath -> {
+                Text("Go to path", textStyle = TextStyle.Bold, color = HeaderColor)
+                Text("path: ${currentMode.path}", textStyle = TextStyle.Invert)
+                currentMode.error?.let { Text(it, color = ErrorColor) }
+            }
             is InputMode.EditingSettings -> {
                 Text("Settings", textStyle = TextStyle.Bold, color = HeaderColor)
                 Text(
@@ -277,7 +279,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         )
                     }
                 } else {
-                    if (worldStack.isNotEmpty()) Text("Location: Day / ${worldStack.joinToString(" / ") { it.title }}", color = HelpColor)
+                    Text("Location: ${uiState.editorLocationPath}", color = HelpColor)
+                    uiState.editorPathError?.let { Text(it, color = ErrorColor) }
                     editorItems.forEachIndexed { index, row ->
                         val indent = "  ".repeat(row.depth)
                         val glyph = when {
@@ -334,6 +337,11 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 color = WarningColor,
                 textStyle = TextStyle.Italic,
             )
+            is InputMode.EditingPath -> Text(
+                "Type path  Enter jump  Esc cancel",
+                color = HelpColor,
+                textStyle = TextStyle.Italic,
+            )
             is InputMode.EditingSettings -> Text(
                 if (current.editing) "Digits only  Enter done  Esc cancels" else "↑/↓ select  Enter choose  Esc cancels",
                 color = HelpColor,
@@ -346,7 +354,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             )
             InputMode.Browsing -> Text(
                 if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync  q quit"
-                else "↑/k ↓/j select  Enter open folder/edit task  e edit  Esc back  Home root  a add child (containers)  x expand  m switch  q quit",
+                else "↑/k ↓/j select  Enter open folder/edit task  Esc up  Home root  p path  1 month 2 week 3 day  a add child  x expand  m switch  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )

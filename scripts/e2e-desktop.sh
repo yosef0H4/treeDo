@@ -6,13 +6,40 @@ ARTIFACT_DIR="${ROOT_DIR}/artifacts/e2e"
 DB_PATH="${ARTIFACT_DIR}/todo.db"
 LOG_PATH="${ARTIFACT_DIR}/desktop-app.log"
 E2E_DISPLAY=":99"
+LOCK_DIR="${ARTIFACT_DIR}/.e2e-lock"
+APP_PID=""
+
+mkdir -p "$ARTIFACT_DIR"
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  echo "Another desktop E2E run owns ${LOCK_DIR}"
+  exit 1
+fi
+
+stop_app() {
+  if [ -n "$APP_PID" ]; then
+    kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
+    wait "$APP_PID" 2>/dev/null || true
+    APP_PID=""
+  fi
+}
+
+cleanup() {
+  stop_app
+  kill "$XVFB_PID" >/dev/null 2>&1 || true
+  rm -rf "$LOCK_DIR"
+}
 
 Xvfb "$E2E_DISPLAY" -screen 0 1200x800x24 -ac >/tmp/todo-e2e-xvfb.log 2>&1 &
 XVFB_PID=$!
 export DISPLAY="$E2E_DISPLAY"
-trap 'kill "$XVFB_PID" >/dev/null 2>&1 || true' EXIT INT TERM
+trap cleanup EXIT INT TERM
 
-mkdir -p "$ARTIFACT_DIR"
+sleep 0.2
+if ! kill -0 "$XVFB_PID" 2>/dev/null; then
+  cat /tmp/todo-e2e-xvfb.log
+  exit 1
+fi
+
 rm -f "$ARTIFACT_DIR"/desktop-*.png "$LOG_PATH"
 
 command -v xdotool >/dev/null 2>&1 || { echo "xdotool is required"; exit 1; }
@@ -38,11 +65,6 @@ capture_screen() {
     TODO_DESKTOP_DB_PATH='$DB_PATH' TODO_DESKTOP_START_MODE='$start_mode' ./gradlew :desktopApp:run >'$LOG_PATH' 2>&1
   " &
   APP_PID=$!
-
-  cleanup() {
-    kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
-  }
-  trap cleanup EXIT INT TERM
 
   WINDOW_ID=""
   for _ in $(seq 1 120); do
@@ -87,16 +109,14 @@ capture_screen() {
   fi
 
   xdotool windowkill "$WINDOW_ID" >/dev/null 2>&1 || true
-  kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
-  wait "$APP_PID" 2>/dev/null || true
-  trap - EXIT INT TERM
+  stop_app
 }
 
 capture_swipe_result() {
   output_path="$1"
 
-  # Keep the visible Task2 task among the four closest tasks after rescheduling,
-  # so the test proves it returns to the UI instead of merely being persisted.
+  # Move the ordinary seeded tasks away so the visible E2E leaf is the deterministic
+  # swipe target in the four-item shared projection.
   prepared=0
   for _ in $(seq 1 100); do
     if sqlite3 "$DB_PATH" "UPDATE TodoItem SET nextDueAt = nextDueAt + 259200000 WHERE id = 'task-child-2'; UPDATE TodoItem SET nextDueAt = nextDueAt + 345600000 WHERE id IN ('task-late', 'task-fourth', 'task-fifth', 'rotation-legs', 'rotation-arms', 'type-demo-task');" 2>/dev/null; then
@@ -106,18 +126,13 @@ capture_swipe_result() {
     sleep 0.1
   done
   [ "$prepared" -eq 1 ] || { echo "Could not prepare swipe database"; exit 1; }
-  before_due="$(sqlite3 "$DB_PATH" "SELECT nextDueAt FROM TodoItem WHERE id = 'task-child-2';")"
+  before_due="$(sqlite3 "$DB_PATH" "SELECT nextDueAt FROM TodoItem WHERE id = 'e2e-world-leaf';")"
 
   setsid sh -c "
     cd '$ROOT_DIR'
     TODO_DESKTOP_DB_PATH='$DB_PATH' TODO_DESKTOP_START_MODE=main ./gradlew :desktopApp:run >'$LOG_PATH' 2>&1
   " &
   APP_PID=$!
-
-  cleanup() {
-    kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
-  }
-  trap cleanup EXIT INT TERM
 
   WINDOW_ID=""
   for _ in $(seq 1 120); do
@@ -150,12 +165,14 @@ capture_swipe_result() {
     rendered_width=800
     rendered_height=600
   fi
-  swipe_y=$((rendered_height - 80))
+  # The shared view intentionally reserves room for rank and four nearest tasks;
+  # Task2 is the second visible shared row in the deterministic seed.
+  swipe_y=$((rendered_height - 120))
   swipe_start_x=$((rendered_width / 2 - 45))
   swipe_end_x=$((rendered_width - 35))
 
-  # Coordinates are relative to Todo's own window, not the desktop. Task2 is the
-  # visible bottom task in the deterministic seed at this window size.
+  # Coordinates are relative to Todo's own window, not the desktop. E2E leaf is the
+  # second visible shared row in the deterministic seed at this window size.
   xdotool mousemove --window "$WINDOW_ID" "$swipe_start_x" "$swipe_y"
   xdotool mousedown 1
   for fraction in 1 2 3 4 5; do
@@ -167,14 +184,14 @@ capture_swipe_result() {
 
   updated=0
   for _ in $(seq 1 100); do
-    after_due="$(sqlite3 "$DB_PATH" "SELECT nextDueAt FROM TodoItem WHERE id = 'task-child-2';" 2>/dev/null || true)"
+    after_due="$(sqlite3 "$DB_PATH" "SELECT nextDueAt FROM TodoItem WHERE id = 'e2e-world-leaf';" 2>/dev/null || true)"
     if [ -n "$after_due" ] && [ "$after_due" -gt "$before_due" ]; then
       updated=1
       break
     fi
     sleep 0.1
   done
-  [ "$updated" -eq 1 ] || { echo "Swipe did not reschedule task-child-2"; exit 1; }
+  [ "$updated" -eq 1 ] || { echo "Swipe did not reschedule e2e-world-leaf"; exit 1; }
 
   sleep 1
   if [ "$CAPTURE_TOOL" = "import" ]; then
@@ -184,9 +201,7 @@ capture_swipe_result() {
   fi
 
   xdotool windowkill "$WINDOW_ID" >/dev/null 2>&1 || true
-  kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
-  wait "$APP_PID" 2>/dev/null || true
-  trap - EXIT INT TERM
+  stop_app
 }
 
 capture_editor_world_navigation() {
@@ -197,11 +212,6 @@ capture_editor_world_navigation() {
     TODO_DESKTOP_DB_PATH='$DB_PATH' TODO_DESKTOP_START_MODE=editor ./gradlew :desktopApp:run >'$LOG_PATH' 2>&1
   " &
   APP_PID=$!
-
-  cleanup() {
-    kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
-  }
-  trap cleanup EXIT INT TERM
 
   WINDOW_ID=""
   for _ in $(seq 1 120); do
@@ -300,9 +310,7 @@ capture_editor_world_navigation() {
   capture_window "${ARTIFACT_DIR}/desktop-editor-world-returned.png"
 
   xdotool windowkill "$WINDOW_ID" >/dev/null 2>&1 || true
-  kill -TERM -- "-$APP_PID" >/dev/null 2>&1 || true
-  wait "$APP_PID" 2>/dev/null || true
-  trap - EXIT INT TERM
+  stop_app
 }
 
 "${ROOT_DIR}/scripts/seed-e2e-db.sh" "$DB_PATH"

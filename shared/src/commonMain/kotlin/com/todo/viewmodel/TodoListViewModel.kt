@@ -46,6 +46,7 @@ data class EditorTaskUi(
     val depth: Int,
     val isLeafTask: Boolean,
     val canExpand: Boolean,
+    val hasChildren: Boolean = false,
     val showEmptyTaskFolderWarning: Boolean,
     val basePoints: Int,
     val rarityLabel: String,
@@ -82,6 +83,8 @@ data class UiState(
     val currentTaskRarityLabel: String? = null,
     val currentTaskPathIds: Set<String> = emptySet(),
     val focusedEditorRootId: String? = null,
+    val editorLocationPath: String = "./",
+    val editorPathError: String? = null,
 )
 
 private data class UiInputs(
@@ -100,6 +103,7 @@ class TodoListViewModel(
     private val settings = MutableStateFlow(AppSettings())
     private val clock = MutableStateFlow(Clock.System.now().toEpochMilliseconds())
     private val focusedEditorRootId = MutableStateFlow<String?>(null)
+    private val editorPathError = MutableStateFlow<String?>(null)
     private val mutationMutex = Mutex()
     private val advancingItemIds = mutableSetOf<String>()
 
@@ -107,7 +111,7 @@ class TodoListViewModel(
         UiInputs(items, mode, profile, settings)
     }
 
-    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId) { input, now, requestedFocusedRootId ->
+    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId, editorPathError) { input, now, requestedFocusedRootId, pathError ->
         val (items, mode, profile, settings) = input
         val points = RankingSystem.basePointsByTask(items, now)
         val tree = TaskTree.resolve(items)
@@ -140,8 +144,9 @@ class TodoListViewModel(
                 depth = it.depth,
                 isLeafTask = it.isLeafTask,
                 canExpand = it.canExpand,
+                hasChildren = it.hasChildren,
                 showEmptyTaskFolderWarning = it.item.kind == NodeKind.TASK_FOLDER &&
-                    it.canExpand &&
+                    it.hasChildren &&
                     !TaskTree.hasActionableLeafDescendant(items, it.item.id),
                 basePoints = points[it.item.id] ?: 0,
                 rarityLabel = RankingSystem.rarityLabel(displayRarity),
@@ -185,6 +190,8 @@ class TodoListViewModel(
             currentTaskRarityLabel = currentTask?.let { RankingSystem.rarityLabel(it.effectiveRarity) },
             currentTaskPathIds = dayRootPath?.pathIds ?: emptySet(),
             focusedEditorRootId = validFocusedRootId,
+            editorLocationPath = TaskTree.editorLocationPath(items, validFocusedRootId),
+            editorPathError = pathError,
         )
     }.catch { emit(UiState(error = it.message)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
@@ -209,6 +216,17 @@ class TodoListViewModel(
 
     fun setFocusedEditorRoot(id: String?) {
         focusedEditorRootId.value = id
+    }
+
+    fun navigateEditorPath(rawPath: String) {
+        viewModelScope.launch {
+            val target = TaskTree.resolveEditorPath(repo.getAllItems(), rawPath)
+            if (target == null && rawPath.trim() !in setOf(".", "./")) editorPathError.value = "Path not found or not a folder"
+            else {
+                focusedEditorRootId.value = target
+                editorPathError.value = null
+            }
+        }
     }
 
     fun backFocusedEditorRoot() {

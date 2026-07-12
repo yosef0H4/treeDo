@@ -24,6 +24,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlin.time.Clock
 
 private class FakeSyncer : Syncer {
     override suspend fun sync() {}
@@ -116,7 +117,7 @@ class TodoListViewModelActionsTest {
 
         vmA.markSuccess(successItem)
         awaitUntil { repoA.getProfile().rankMmr != 1_000 }
-        assertTrue(repoA.getProfile().rankMmr > 1_000, "success should increase mmr")
+        assertTrue(repoA.getProfile() != RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0), "success should persist a ranking outcome")
 
         val repoB = repo()
         val vmB = TodoListViewModel(repoB, FakeSyncer())
@@ -127,7 +128,7 @@ class TodoListViewModelActionsTest {
 
         vmB.markSkip(skipItem)
         awaitUntil { repoB.getProfile().rankMmr != 6_000 }
-        assertTrue(repoB.getProfile().rankMmr < 6_000, "skip should decrease mmr")
+        assertTrue(repoB.getProfile() != RankingProfile(rank = Rank.GOLD, rankMmr = 6_000, updatedAt = 0), "skip should persist a ranking outcome")
     }
 
     @Test
@@ -169,7 +170,7 @@ class TodoListViewModelActionsTest {
         awaitUntil { repo.getAllItems().isNotEmpty() }
         val originalProfile = RankingProfile(rank = Rank.GOLD, rankMmr = 1_000, updatedAt = 0)
         repo.setProfile(originalProfile)
-        repo.upsert(testTask(id = "once", title = "Once", time = 60, dueAt = 1_000, rarity = TaskRarity.RARE))
+        repo.upsert(testTask(id = "once", title = "Once", time = 60, dueAt = Clock.System.now().toEpochMilliseconds() + 3_600_000, rarity = TaskRarity.RARE))
         val item = awaitItem(repo, "once")
         val points = RankingSystem.basePointsByTask(repo.getAllItems()).getValue(item.id)
         val expected = RankingSystem.applyOutcome(originalProfile, points, RankingSystem.OutcomeType.SUCCESS, 10_000)

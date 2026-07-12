@@ -30,6 +30,10 @@ private val g = KeyEvent("g")
 private val x = KeyEvent("x")
 private val moveUp = KeyEvent("[")
 private val moveDown = KeyEvent("]")
+private val p = KeyEvent("p")
+private val one = KeyEvent("1")
+private val two = KeyEvent("2")
+private val three = KeyEvent("3")
 
 internal fun Modifier.onTodoKeyEvent(
     mode: InputMode,
@@ -55,6 +59,9 @@ internal fun Modifier.onTodoKeyEvent(
     onOpenWorld: () -> Unit,
     onBackWorld: () -> Unit,
     onHomeWorld: () -> Unit,
+    onStartPathInput: () -> Unit,
+    onSubmitPath: (String) -> Unit,
+    onFocusRoot: (String) -> Unit,
 ): Modifier = onKeyEvent { event ->
     when (mode) {
         is InputMode.Browsing -> when (event) {
@@ -76,6 +83,10 @@ internal fun Modifier.onTodoKeyEvent(
             m -> onToggleScreen()
             Home -> if (screenMode == ScreenMode.EDITOR && editorWorldOpen) onHomeWorld() else return@onKeyEvent false
             Escape -> if (screenMode == ScreenMode.EDITOR && editorWorldOpen) onBackWorld() else exitProcess(0)
+            p -> if (screenMode == ScreenMode.EDITOR) onStartPathInput() else return@onKeyEvent false
+            one -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(com.todo.model.MONTH_ROOT_ID) else return@onKeyEvent false
+            two -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(com.todo.model.WEEK_ROOT_ID) else return@onKeyEvent false
+            three -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(DAY_ROOT_ID) else return@onKeyEvent false
             q -> exitProcess(0)
             else -> return@onKeyEvent false
         }
@@ -213,6 +224,14 @@ internal fun Modifier.onTodoKeyEvent(
                 onModeChange(InputMode.Browsing)
             }
             Escape -> onModeChange(mode.editing)
+            else -> return@onKeyEvent false
+        }
+        is InputMode.EditingPath -> when {
+            event == Enter -> onSubmitPath(mode.path)
+            event == Escape -> onModeChange(InputMode.Browsing)
+            event == Backspace -> onModeChange(mode.copy(path = mode.path.dropLast(1), error = null))
+            event.key.length == 1 && !event.ctrl && !event.alt && event.key[0] in "./_-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 " ->
+                onModeChange(mode.copy(path = mode.path + event.key, error = null))
             else -> return@onKeyEvent false
         }
         is InputMode.EditingSettings -> when {
