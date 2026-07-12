@@ -223,6 +223,15 @@ object TaskTree {
         }
 
         fun timeoutEligibleLeaves(now: Long): List<TodoItem> = timeoutEligibleLeaves(rootId = null, now = now)
+
+        fun rootIdFor(itemId: String): String? {
+            var current = byId[itemId]
+            while (current != null && current.id !in ROOT_IDS_IN_EDITOR_ORDER) current = current.parentId?.let(byId::get)
+            return current?.id
+        }
+
+        fun hasActionableLeafDescendant(rootId: String): Boolean =
+            children(rootId).any { child -> child.kind == NodeKind.TASK || hasActionableLeafDescendant(child.id) }
     }
 
     fun resolve(items: List<TodoItem>): ResolvedTaskTree = ResolvedTaskTree(items)
@@ -307,17 +316,23 @@ object TaskTree {
      * Rows for the editor, optionally rooted at a folder-like node. A focused root is
      * always traversed for this projection without changing its persisted expansion.
      */
-    fun visibleEditorRows(items: List<TodoItem>, focusedRootId: String? = null): List<TreeNodeRow> {
-        val active = items.filter { !it.deleted }
-        val byParent = active.groupBy { it.parentId }
-        val byId = active.associateBy { it.id }
+    fun visibleEditorRows(items: List<TodoItem>, focusedRootId: String? = null): List<TreeNodeRow> =
+        visibleEditorRows(resolve(items), focusedRootId)
+
+    fun visibleEditorRows(tree: ResolvedTaskTree, focusedRootId: String? = null): List<TreeNodeRow> {
+        val byParent = tree.childrenByParent
+        val byId = tree.byId
         val rows = mutableListOf<TreeNodeRow>()
 
         fun walk(parentId: String?, depth: Int, forceExpanded: Boolean = false) {
             val parent = parentId?.let(byId::get)
-            val siblingComparator = if (parent?.kind == NodeKind.ROTATING_FOLDER) rotationSlotSort() else timelineSort()
-            val siblings = byParent[parentId].orEmpty().sortedWith(siblingComparator).let { list ->
-                if (parentId == null) list.sortedBy { ROOT_IDS_IN_EDITOR_ORDER.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE } else list
+            // childrenByParent is already timeline-sorted; only rotation slots and roots re-sort.
+            val siblings = byParent[parentId].orEmpty().let { list ->
+                when {
+                    parent?.kind == NodeKind.ROTATING_FOLDER -> list.sortedWith(rotationSlotSort())
+                    parentId == null -> list.sortedBy { ROOT_IDS_IN_EDITOR_ORDER.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+                    else -> list
+                }
             }
             siblings.forEach { item ->
                 val children = byParent[item.id].orEmpty()
@@ -492,7 +507,9 @@ object TaskTree {
                 updatedAt = now,
             )
             result = result.map { if (it.id == updated.id) updated else it }
-            resolve(result).requiredLeaves(next, now).forEach { leaf ->
+            // `next`'s subtree is untouched by the rotator pointer update, so the pre-update
+            // resolve is still valid for its required leaves — no second resolve needed.
+            tree.requiredLeaves(next, now).forEach { leaf ->
                 val due = RecurringTaskScheduler.advance(cadence, leaf.effectiveScheduledDay, leaf.effectiveScheduledTimeMinutes, now)
                 result = result.map { if (it.id == leaf.id) leaf.copy(nextDueAt = due, updatedAt = now) else it }
             }
@@ -532,16 +549,20 @@ object TaskTree {
         return path.reversed()
     }
 
-    private fun timelineSort(): Comparator<TodoItem> = compareBy<TodoItem>(
+    private val TIMELINE_SORT: Comparator<TodoItem> = compareBy(
         { it.effectiveScheduledTimeMinutes },
         { it.title.lowercase() },
         { it.id },
     )
 
-    private fun rotationSlotSort(): Comparator<TodoItem> = compareBy<TodoItem>(
+    private val ROTATION_SLOT_SORT: Comparator<TodoItem> = compareBy(
         { it.sortPosition ?: Long.MAX_VALUE },
         { it.effectiveScheduledTimeMinutes },
         { it.title.lowercase() },
         { it.id },
     )
+
+    private fun timelineSort(): Comparator<TodoItem> = TIMELINE_SORT
+
+    private fun rotationSlotSort(): Comparator<TodoItem> = ROTATION_SLOT_SORT
 }

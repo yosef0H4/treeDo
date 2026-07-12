@@ -31,6 +31,8 @@ private val x = KeyEvent("x")
 private val moveUp = KeyEvent("[")
 private val moveDown = KeyEvent("]")
 private val p = KeyEvent("p")
+private val u = KeyEvent("u")
+private val r = KeyEvent("r")
 private val one = KeyEvent("1")
 private val two = KeyEvent("2")
 private val three = KeyEvent("3")
@@ -62,6 +64,8 @@ internal fun Modifier.onTodoKeyEvent(
     onStartPathInput: () -> Unit,
     onSubmitPath: (String) -> Unit,
     onFocusRoot: (String) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
 ): Modifier = onKeyEvent { event ->
     when (mode) {
         is InputMode.Browsing -> when (event) {
@@ -87,6 +91,8 @@ internal fun Modifier.onTodoKeyEvent(
             one -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(com.todo.model.MONTH_ROOT_ID) else return@onKeyEvent false
             two -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(com.todo.model.WEEK_ROOT_ID) else return@onKeyEvent false
             three -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(DAY_ROOT_ID) else return@onKeyEvent false
+            u -> onUndo()
+            r -> onRedo()
             q -> exitProcess(0)
             else -> return@onKeyEvent false
         }

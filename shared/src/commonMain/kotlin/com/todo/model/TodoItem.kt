@@ -63,6 +63,8 @@ data class RankingProfile(
 @Serializable
 data class AppSettings(
     val rankTargetMmr: Int = 12_000,
+    /** Disables all non-essential visual work (animated background, particles, connector lines). */
+    val performanceMode: Boolean = false,
     val updatedAt: Long = 0L,
 )
 

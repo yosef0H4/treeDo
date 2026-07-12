@@ -22,11 +22,12 @@ object RankingSystem {
         TIMEOUT_FAIL,
     }
 
-    fun basePointsByTask(items: List<TodoItem>, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): Map<String, Int> {
-        val active = items.filter { !it.deleted }
-        val snapshot = TaskTree.resolve(active)
+    fun basePointsByTask(items: List<TodoItem>, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): Map<String, Int> =
+        basePointsByTask(TaskTree.resolve(items), now)
+
+    fun basePointsByTask(snapshot: TaskTree.ResolvedTaskTree, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): Map<String, Int> {
         val result = mutableMapOf<String, Int>()
-        val roots = ROOT_IDS_IN_EDITOR_ORDER.mapNotNull { id -> active.firstOrNull { it.id == id } }
+        val roots = ROOT_IDS_IN_EDITOR_ORDER.mapNotNull(snapshot.byId::get)
         if (roots.isEmpty()) return result
 
         fun hasLeaf(node: TodoItem): Boolean {

@@ -51,6 +51,9 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
         onMoveItem = viewModel::moveItem,
         onSetRotationChild = viewModel::setRotationChild,
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
+        onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+        onUndo = viewModel::undo,
+        onRedo = viewModel::redo,
         onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
         onNavigateEditorPath = viewModel::navigateEditorPath,
     )

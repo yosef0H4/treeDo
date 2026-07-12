@@ -1,0 +1,2848 @@
+s ▐▛███▜▌   Claude Code v2.1.207
+▝▜█████▛▘  Fable 5 · Claude Pro
+  ▘▘ ▝▝    ~/projects/todo
+
+
+❯ /model
+  ⎿  Set model to Fable 5 and saved as your default for new sessions
+
+❯ Beautiful animation. Currently our app lacks a lot of animations that I think would look better for example. When you fold or unfold
+  folder in the tree, it doesn't do any animation. It's instinct and looks disorienting. Also, when you finish a task It doesn't feel as
+  rewarding as it should. My first idea was That completing a task should show like particles that would appear from the task and go to
+  the rank and the rank progress bar would move based on that, Also in any place where our animations will look good tbh, And lastly, to
+  make sure that doesn't like devices that aren't that great, we want to do a settings in the settings menu. which is performance mode,
+  which will get rid of the all visual stuff and animations that aren't really necessary to use the app, For example, the animating
+  background, the thing I just said about the particles going to the rank, I think that three lines don't take out of performers because
+  it's complex skirt. It has a really complex skirt. So maybe the performers mode it's just indention on the tree side, Anyhow, we have
+  to make sure in all the visual stuff and all of the visual animations that it doesn't affect the performance in the performance. Like
+  we don't do the calculations of all the lines in the tree, we don't do all the animations, the background moving around. It will be
+  just a static background. This is very important that the account doesn't reach it into performance mode at all because it will be
+  useless then for small weak devices.
+
+● I'll explore the codebase first to understand the current UI structure, animations (or lack thereof), settings, and the rank/scoring
+  display.
+
+● Explore(Explore UI animation surfaces)
+  ⎿  Done (21 tool uses · 41.6k tokens · 2m 7s)
+  (ctrl+o to expand)
+
+● Plan(Design animation plan)
+  ⎿  Done (15 tool uses · 89.4k tokens · 3m 12s)
+  (ctrl+o to expand)
+
+● Let me verify the completion trigger point, since the two agents disagreed slightly (swipe vs. click).
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  User rejected Claude's plan:
+     ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+     │ Animations + Performance Mode                                                                                                     │
+     │                                                                                                                                   │
+     │ Context                                                                                                                           │
+     │                                                                                                                                   │
+     │ The app currently has almost no motion: folder expand/collapse in the editor tree is instant and disorienting, and completing a   │
+     │ task feels unrewarding. We'll add: (1) expand/collapse animation, (2) a particle effect on task completion flying from the row    │
+     │ into the rank ring, whose progress then animates, (3) a few other small tasteful animations, and (4) a Performance mode settings  │
+     │ toggle that disables all non-essential visuals — critically, the expensive work (infinite background transition, connector-line   │
+     │ computation and drawing, particle frame loop) must not run at all in performance mode, not merely be hidden. Tree indentation     │
+     │ stays.                                                                                                                            │
+     │                                                                                                                                   │
+     │ Aesthetic guardrails: dark/minimal, short quiet tweens, no glow/shimmer/overshoot ("AI-slop") effects.                            │
+     │                                                                                                                                   │
+     │ All UI lives in the shared module (shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt, ~1400 lines) used by androidApp +      │
+     │ desktopApp. desktopTui is text-only — no animation or visual-cost surface, so no TUI changes (state this in the commit rather     │
+     │ than silently skipping).                                                                                                          │
+     │                                                                                                                                   │
+     │ Follow .claude/skills/compose-expert and .claude/skills/compose-custom-ui (the latter documents connector-line and                │
+     │ onGloballyPositioned pitfalls in this exact code).                                                                                │
+     │                                                                                                                                   │
+     │ Step 1 — Performance mode setting (land first; everything gates on it)                                                            │
+     │                                                                                                                                   │
+     │ - shared/.../model/TodoItem.kt: AppSettings gains val performanceMode: Boolean = false (@Serializable default → wire-compatible). │
+     │ - shared/.../repository/TodoRepository.kt: new sync-meta key settings_performance_mode; read in getSettings()                     │
+     │ (toBooleanStrictOrNull() ?: false), write in setSettings().                                                                       │
+     │ - shared/.../viewmodel/TodoListViewModel.kt: fun updatePerformanceMode(enabled: Boolean) modeled on updateRankTargetMmr (line     │
+     │ ~434): copy settings, repo.setSettings, update settings flow.                                                                     │
+     │ - TodoScreen.kt: new param onUpdatePerformanceMode: (Boolean) -> Unit; in RailSettingsSheet (~line 1341) add the first Switch row │
+     │ ("Performance mode"), applied immediately on toggle. Derive val perfMode = uiState.settings.performanceMode once in TodoScreen    │
+     │ and pass as a plain Boolean param to consumers.                                                                                   │
+     │ - Update call sites: androidApp/.../MainActivity.kt, desktopApp/.../TodoApp.kt pass viewModel::updatePerformanceMode.             │
+     │                                                                                                                                   │
+     │ Step 2 — Ocean background: static variant, no infinite transition composed                                                        │
+     │                                                                                                                                   │
+     │ shared/.../ui/theme/RailOceanBackground.kt:                                                                                       │
+     │ - Extract the Canvas body into fun DrawScope.drawOcean(wavePhase, swellPhase, glowA, glowB, driftA, driftB).                      │
+     │ - RailOceanBackground(modifier, animated: Boolean = true): when animated == false, branch to a static composable that never calls │
+     │ rememberInfiniteTransition, drawing once with fixed mid-cycle constants — same look, frozen; Canvas has no state reads so it      │
+     │ only redraws on size change.                                                                                                      │
+     │ - TodoScreen line ~216: RailOceanBackground(Modifier.fillMaxSize(), animated = !perfMode).                                        │
+     │                                                                                                                                   │
+     │ Step 3 — Editor tree expand/collapse animation                                                                                    │
+     │                                                                                                                                   │
+     │ Expansion is model-driven (rows enter/leave uiState.editorItems after toggleExpanded persists), so animate LazyColumn item        │
+     │ insertion/removal in RailEditorTree (keys row.item.id already stable):                                                            │
+     │                                                                                                                                   │
+     │ val itemModifier = if (perfMode) Modifier else Modifier.animateItem(                                                              │
+     │     fadeInSpec = tween(180, easing = LinearOutSlowInEasing),                                                                      │
+     │     placementSpec = tween(220, easing = FastOutSlowInEasing),                                                                     │
+     │     fadeOutSpec = tween(120),                                                                                                     │
+     │ )                                                                                                                                 │
+     │ applied first on the row's outer modifier chain. Connector lines are drawn per-row in drawBehind so they move with rows during    │
+     │ placement; verify visually — fallback if smeary: fade connector opacity with the same fadeInSpec.                                 │
+     │                                                                                                                                   │
+     │ Chevron: replace the "▴"/"▸" text swap (line ~1076) with one "▸" rotated via graphicsLayer { rotationZ } driven by                │
+     │ animateFloatAsState(if (expanded) -90f else 0f, tween(180)); plain conditional text when perfMode.                                │
+     │                                                                                                                                   │
+     │ Step 4 — Gate connector computation entirely in perf mode                                                                         │
+     │                                                                                                                                   │
+     │ In RailEditorTree (lines ~877–953):                                                                                               │
+     │ - activeEdges = if (perfMode) emptySet() else remember(...) { activeEdgeChildIds(...) }                                           │
+     │ - connectorMap = if (perfMode) emptyMap() else remember(...) { buildConnectorMap(...) }                                           │
+     │ - connectorModifier = if (perfMode) Modifier else Modifier.drawBehind { ... } (this also drops the parentIndexForConnector call   │
+     │ inside the draw block).                                                                                                           │
+     │ - laneOffset / laneAreaWidth (lines ~903–906) untouched — indentation preserved; the gutter Box keeps its width.                  │
+     │                                                                                                                                   │
+     │ Step 5 — Completion particle effect (row → rank ring)                                                                             │
+     │                                                                                                                                   │
+     │ New file shared/.../ui/RailCompletionEffects.kt:                                                                                  │
+     │ - ParticleBurst(start, end, color, startNanos, seeds: FloatArray) — ~12 particles × (angle, speed, ctrlJitter, delay,             │
+     │ sizeFactor). CompletionEffectState with mutableStateListOf<ParticleBurst>, frameNanos (mutableLongStateOf), arrivalTick (Int      │
+     │ state), launch(start, end, color).                                                                                                │
+     │ - Position is a pure function of t = (frameNanos - startNanos)/650ms: short radial scatter (t 0–0.2), then quadratic bezier       │
+     │ accelerating into the ring, alpha fade over last 15%. Draw with plain drawCircle, radius 1.5–3dp, rarity color — no               │
+     │ blur/glow/gradient.                                                                                                               │
+     │ - CompletionEffectOverlay(state, modifier): LaunchedEffect driving withFrameNanos only while bursts exist (retire finished ones,  │
+     │ bump arrivalTick); a fillMaxSize drawBehind spacer reads frameNanos in draw phase only (zero recomposition during flight), no     │
+     │ pointer modifiers.                                                                                                                │
+     │ - Coordinates (root space; per compose-custom-ui skill, avoid stale keyed remembers — plain mutableStateOf<Offset?> holders       │
+     │ overwritten unconditionally):                                                                                                     │
+     │   - Ring center: .onGloballyPositioned { ringCenter = it.boundsInRoot().center } on RailRankModule's 148.dp Box (gated off in     │
+     │ perf mode).                                                                                                                       │
+     │   - Row start: each RailMainOverview row Box keeps a local LayoutCoordinates from onGloballyPositioned; read boundsInRoot() at    │
+     │ click time (fresh by definition on tap).                                                                                          │
+     │   - Ring off-screen fallback: aim at Offset(width/2, -40f).                                                                       │
+     │ - Mount overlay as last child of TodoScreen's root Box. Wiring at the live completion site — RailMainOverview's clickable {       │
+     │ onMarkSuccess(row.item) } (TodoScreen.kt:363; note RailMainList/swipe at 637+ is dead code): after onMarkSuccess, if !perfMode,   │
+     │ effectState.launch(rowCenter, ringCenter ?: fallback, rarityColor). In perf mode the overlay is not composed at all.              │
+     │                                                                                                                                   │
+     │ Step 6 — Rank ring progress animation + arrival pulse                                                                             │
+     │                                                                                                                                   │
+     │ RailRankModule (line ~584; add perfMode, arrivalTick params):                                                                     │
+     │ - Sweep: animateFloatAsState(rankProgress.progress, tween(800, easing = FastOutSlowInEasing)) read in the Canvas draw phase; raw  │
+     │ value when perfMode. The 800ms tween overlaps the ~650ms particle flight so the ring fills as sparks land.                        │
+     │ - Arrival pulse: LaunchedEffect(arrivalTick) animates scale 1f→1.03f→1f (soft spring) via graphicsLayer on the ring Box; skipped  │
+     │ in perf mode.                                                                                                                     │
+     │ - Percent text keeps snapping.                                                                                                    │
+     │                                                                                                                                   │
+     │ Step 7 — Small extras (all gated on !perfMode)                                                                                    │
+     │                                                                                                                                   │
+     │ - Completed-row alpha dim in the tree: animateFloatAsState(target, tween(250)).                                                   │
+     │ - Nothing else — no glows, shimmer, springy overshoot, or animated rarity colors.                                                 │
+     │                                                                                                                                   │
+     │ Verification                                                                                                                      │
+     │                                                                                                                                   │
+     │ Repo rules: never whole-project builds; one Gradle invocation at a time.                                                          │
+     │ 1. After each step: ./gradlew :shared:compileKotlinDesktop; once at the end ./gradlew :androidApp:compileDebugKotlin and          │
+     │ ./gradlew :desktopApp:compileKotlinDesktop; ./gradlew :shared:desktopTest (connector tests in ConnectorColorMappingTest.kt must   │
+     │ still pass — geometry helpers unchanged).                                                                                         │
+     │ 2. ./scripts/e2e-desktop.sh → check artifacts/e2e/ screenshots: ring + rank module at rest, connector lines present with perf     │
+     │ mode off.                                                                                                                         │
+     │ 3. Perf-mode pass: seed settings_performance_mode=true into the e2e DB (or toggle via keyboard — note xdotool clicks don't reach  │
+     │ the desktop window here) and confirm: no connector lines, indentation intact, and two consecutive screenshots of the background   │
+     │ are pixel-identical (proves the infinite transition is gone).                                                                     │
+     │ 4. Interactive check via the desktop app for particle flight and expand/collapse feel; if particle geometry misbehaves, use the   │
+     │ compose-custom-ui debug method (println offsets, debug colors) and remove instrumentation after.                                  │
+     ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+● The plan has been handed off to Ultraplan for remote refinement. A web link will appear here in a moment — once the cloud plan is
+  generated, you can open it in the browser to edit and iterate on it. Feel free to keep working here in the meantime; Claude Code will
+  notify you when the cloud plan is ready for review, and you can teleport it back into this session for implementation after you approve
+  it.
+
+✻ Cooked for 6m 53s
+
+❯ ◇ ultraplan
+  Starting Claude Code on the web…
+
+● Ultraplan is starting up in the cloud — the web link for reviewing and editing the plan should appear shortly. I'll let you know when
+  it's ready.
+
+✻ Sautéed for 3s
+
+❯ ◇ ultraplan · Monitor progress in Claude Code on the web https://claude.ai/code/session_01VyCNhP2fep6tpbcVTjwZCe?from=cli
+  You can continue working — when the ◇ fills, press ↓ to view results
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ /ultraplan
+  ⎿  ultraplan: already polling. Open https://claude.ai/code/session_01VyCNhP2fep6tpbcVTjwZCe?from=cli to check status, or wait for the
+     plan to land here.
+
+❯ How do I stop ultra plan? I press that on accident.
+
+● Let me check whether it shows up as a background task I can stop.
+● I can't stop it from my side — it's not one of my background tasks; the ultraplan run lives in Claude Code on the web, tied to your
+  account. Two options:
+
+  1. Stop it at the source: open https://claude.ai/code/session_01VyCNhP2fep6tpbcVTjwZCe and stop/archive the session there. That cancels
+  the cloud run.
+  2. Just ignore it: it's harmless — it only produces a refined plan for you to review. Nothing gets implemented or changed locally unless
+  you explicitly approve and teleport it back. When the result lands here, simply don't act on it.
+
+  There's no CLI subcommand to cancel the polling (/ultraplan just reports status), though pressing Esc in the terminal will interrupt the
+  local waiting indicator.
+
+  Meanwhile, note we've exited plan mode — the animation/performance-mode plan is saved at
+  /home/yosef0hk/.claude/plans/beautiful-animation-currently-our-mossy-comet.md. Want me to just start implementing it here?
+
+✻ Cogitated for 21s
+
+❯ Ultraplan terminated: cloud session ended (error_during_execution) before plan approval
+
+  Session: https://claude.ai/code/session_01VyCNhP2fep6tpbcVTjwZCe?from=cli
+
+● The ultraplan cloud session has ended on its own (it hit an error before generating a plan), so there's nothing left to cancel — that's
+  resolved.
+
+  The local plan is still intact at /home/yosef0hk/.claude/plans/beautiful-animation-currently-our-mossy-comet.md. Just say the word and
+  I'll start implementing it here.
+
+✻ Cogitated for 4s
+
+※ recap: Goal: add animations (folder expand/collapse, completion particles to rank ring) plus a performance-mode setting; the plan is
+  written and saved locally, and the accidental ultraplan cloud session already ended itself. Next: your go-ahead to start implementing.
+  (disable recaps in /config)
+
+❯ For now, I just wanted to research the web on how to make that animation, how would it look good and how do games actually do the
+  particles effect because it's very game inspired. Just a lot of research on how you would do that thing on kotlin or Android.
+
+● Web Search("jetpack compose particle system animation Canvas tutorial")
+  ⎿  Did 1 search in 9s
+
+● Web Search("game juice reward feedback particle effects design "fly to" counter collect animation")
+  ⎿  Did 1 search in 9s
+
+● Fetch(https://www.droidcon.com/2023/03/24/creating-a-particle-explosion-animation-in-jetpack-compose/)
+  ⎿  Received 0 bytes (404 Not Found)
+
+● Web Search(""withFrameNanos" compose particle animation performance recomposition draw phase")
+  ⎿  Did 1 search in 8s
+
+● Fetch(https://proandroiddev.com/creating-a-particle-explosion-animation-in-jetpack-compose-4ee42022bbfa)
+  ⎿  Received 803 bytes (307 Temporary Redirect)
+
+● Web Search("how games animate coins flying to score counter bezier curve staggered delay "collect" UI animation technique")
+  ⎿  Did 1 search in 9s
+
+● Fetch(https://medium.com/androiddevelopers/custom-canvas-animations-in-jetpack-compose-e7767e349339)
+  ⎿  Received 159.6KB (200 OK)
+
+● Fetch(https://garden.bradwoods.io/notes/design/juice)
+  ⎿  Received 228.2KB (200 OK)
+
+● Fetch(https://github.com/PiotrPrus/ParticleEmitter)
+  ⎿  Received 358.4KB (200 OK)
+
+● Research done. Here's a synthesis of how games do this effect, why it feels good, and how to build it in Kotlin/Compose — tied to our
+  app.
+
+  1. Why this feels rewarding: "game juice" design
+
+  The effect you described is a classic "collect fly-to-counter" pattern (coins flying to the coin balance in mobile games). The design
+  literature calls this juice — non-essential feedback that celebrates the meaning of an action, not just the click:
+
+  - Layering is the multiplier. One effect alone feels flat; games layer 3–5 cheap signals per event: the particle burst, the destination
+  reacting (counter ticks up / bar fills), a tiny scale "pulse" on arrival, sound, haptic. Each layer is subtle; together they feel great.
+  For us: particles + ring fill animation + a ~1.03x pulse when they land is exactly this stack.
+  - The destination must react. The single most important part isn't the flight — it's the rank ring visibly absorbing the particles
+  (progress sweep animating as they arrive). If the bar just snaps, the flight feels pointless.
+  - Juice the frequent action, not the rare one. Task completion is your moment-to-moment loop, so it's the right place to spend effort —
+  but keep it short (~600–800ms) since users will see it hundreds of times.
+  - Subtlety threshold: excess juice degrades task-focused apps. Small dots, no screen shake, no glow — which matches your aesthetic
+  anyway.
+
+  2. How games actually do the flight
+
+  The near-universal recipe (Unity forums, GameMaker, CSS game tutorials all converge on it):
+
+  1. Burst then converge, two phases. Particles first scatter radially from the source with decelerating velocity (~100–200ms of "pop"),
+  then home toward the target. Going straight at the target from frame one reads as mechanical.
+  2. Quadratic Bézier paths, not straight lines. Each particle gets a control point offset perpendicular to the source→target line,
+  randomized per particle, so the swarm fans out and re-converges in arcs.
+  3. Ease-in toward the target (slow → accelerate). Things "falling into" a counter feel magnetic; ease-out is for arriving elements that
+  settle, ease-in is for absorption.
+  4. Staggered delays (20–40ms per particle). A ripple of arrivals feels much better than a simultaneous clump, and it lets the
+  counter/bar tick up incrementally as each one lands.
+  5. Position as a pure function of time pos(t), not incremental physics — deterministic, frame-rate independent, trivially cheap.
+
+  3. Kotlin / Compose implementation
+
+  Three viable approaches, ordered by fit:
+
+  A. Hand-rolled frame loop (recommended — what the plan already sketches). The standard pattern from the ProAndroidDev particle-explosion
+  tutorials and the Dove Letter walkthroughs:
+  - Model particles as plain data (seeds: angle, speed, control-point jitter, delay).
+  - Drive time with LaunchedEffect { while(active) withFrameNanos { frameTime = it } } — one coroutine total, suspends completely when
+  idle.
+  - Critical performance rule: the frame-time state must be read only inside the draw lambda (drawBehind/Canvas). Then each frame is
+  draw-phase-only invalidation — zero recomposition, zero layout. This is the #1 thing the "why is my animation laggy" articles flag; done
+  right, dozens of particles are trivially 60fps even on weak devices.
+  - Draw with plain drawCircle in a single pass, per-particle alpha fade.
+  - ~50–150 lines, no dependency, works identically in commonMain for Android + desktop. This also gives us a clean single switch for
+  performance mode: don't compose the overlay → no loop, no draw, literally zero cost.
+
+  B. Animatable per burst. Rebecca Franks' Android Developers article shows the higher-level route: Animatable + animateTo in
+  LaunchedEffect, Canvas reading .value. Great for the rank ring sweep and pulse (we should use animateFloatAsState/Animatable there), but
+  clunkier than a frame loop for N staggered particles.
+
+  C. Libraries. ParticleEmitter is Compose Multiplatform (fits our shared module) with a Canvas engine rated for 1000+ particles and a
+  published performance budget doc; Quarks is Android-only with gravity/wind/lifetime config. Both are emitter-style (continuous emission,
+  gravity arcs) — good for confetti, but neither natively does "converge on a moving UI target," so we'd fight the API. Verdict: not
+  worth the dependency; our effect is ~12 particles on Bézier paths, which is simpler hand-rolled.
+
+  4. Concrete takeaways for our plan
+
+  The plan we drafted already matches best practice; research adds these refinements:
+  - Add 20–40ms per-particle stagger and let the ring's progress tween start when the first particles arrive (the 800ms sweep tween
+  overlapping the 650ms flight already approximates this).
+  - Keep the two-phase scatter→converge with perpendicular Bézier jitter (already in the plan — validated by how games do it).
+  - Consider a 1-frame scale pulse on the source row too (tiny shrink as the task "gives up" its points) — cheap extra layer.
+  - The strictest perf rule (state read only in draw phase, loop suspends when idle) is exactly what makes performance mode almost
+  unnecessary for this effect — but we'll still gate it off entirely there.
+
+  Sources: Custom Canvas Animations in Jetpack Compose — Rebecca Franks (Android Developers), Creating a particle explosion animation in
+  Jetpack Compose (ProAndroidDev), Juice — Brad Woods' design notes, 3 Basic Skills for Game Juice (Jason Tu), Unity: coins flying to the
+  coin meter, Coin-up game animation in CSS/JS (dev.to), Motion stagger docs, PiotrPrus/ParticleEmitter,
+  CuriousNikhil/compose-particle-system (Quarks), Await next frame in Jetpack Compose (Jorge Castillo), Why does my animation feel laggy
+  (Medium).
+
+✻ Baked for 1m 57s
+
+※ recap: We're planning animations for the todo app: folder expand/collapse, particle effect flying to the rank ring, and a
+  performance-mode toggle. Plan and web research are done; next step is implementing the plan whenever you say go. (disable recaps in
+  /config)
+
+❯ Lastly, I wanted to analyze the code base to make sure that everything performance heavy can be disabled in the performance mode.
+  Analyze the stuff that could be visually really heavy and they don't affect the program at all.
+
+● I'll sweep the shared UI code for expensive visual work — infinite animations, gradients/blurs, per-frame draws, heavy remember
+  computations.
+
+  Searched for 2 patterns, read 3 files, listed 1 directory (ctrl+o to expand)
+● Analysis complete. I swept the shared UI (TodoScreen.kt, RailTheme.kt, RailOceanBackground.kt) for everything that costs GPU/CPU
+  visually. The headline: only one thing in the current app burns work continuously — the ocean background. Everything else draws only
+  when state changes. Here's the full inventory, ranked:
+
+  Continuously running (the real battery/perf drain)
+
+  1. RailOceanBackground — by far the heaviest, and it never stops.
+  Six infinite transition floats (RailOceanBackground.kt:34-69) invalidate a full-screen Canvas every frame, forever, even when the user
+  is doing nothing. Per frame it does:
+  - Two Brush.radialGradient allocations + two screen-sized gradient circles (heavy fill-rate/overdraw on mobile GPUs — gradients spanning
+  size.width * 0.95f and 1.2f).
+  - The wave loop: one line per 58px of height, one point per 8px of width. On a 1080×2400 phone that's ~42 Path objects rebuilt with ~135
+  points each = ~5,700 sin() calls and 42 path allocations per frame at 60fps, plus 42 stroked path draws.
+
+  This is exactly the thing performance mode must kill. The planned static variant (draw once, zero state reads → Canvas only redraws on
+  resize) reduces it to effectively free. It's also the one item where a weak device suffers constantly, not just during interactions.
+
+  2. (Planned) particle overlay + new animations. Don't exist yet; the plan already specifies they're never composed in perf mode, and the
+  frame loop suspends when no bursts are active — so in normal mode they cost zero while idle too.
+
+  Event-driven but non-trivial (worth gating)
+
+  3. Tree connector lines (TodoScreen.kt:943-1010). Two remember computations (activeEdgeChildIds, buildConnectorMap) re-run on every
+  editorItems change — O(n²)-ish index scans over the visible tree — plus a drawBehind per row with several drawLines and a
+  parentIndexForConnector call inside the draw block. Not per-frame, but it re-runs on every expand/collapse/edit and scales with tree
+  size. Correctly gated in the plan (empty map + no drawBehind, indentation kept).
+
+  4. World pager staged page (TodoScreen.kt:529-554). During a horizontal drag, two full EditorWorldPages are composed simultaneously
+  (each with its own LazyColumn, connectors, scrims). This is transient and inherent to the swipe gesture, and offsetPx is read inside
+  graphicsLayer { } lambdas, so movement is layer-only (no recomposition per frame) — already well-written. Leave it; in perf mode the
+  connector gating automatically halves its cost too.
+
+  Cheap — keep even in performance mode
+
+  - elementScrim (RailTheme.kt:50, used on every row/top bar/rank module): one gradient rect per element, drawn only on invalidation, not
+  per frame. Negligible — and in perf mode it's still needed for legibility since the static background keeps its glows. Keep.
+  - Rank ring Canvas (TodoScreen.kt:657): a few arcs, redraws only when progress changes. Free. Only the new sweep tween/pulse get gated.
+  - Swipe reveal animateColorAsState (403, 756) and the 1s-delay dismiss logic: event-driven, transient. Keep — it's functional feedback,
+  not decoration.
+  - The 60-second clock ticker (TodoListViewModel.kt:204): one recomposition per minute to refresh countdowns. Core to the app's whole
+  deadline philosophy, cost is trivial. Must not be gated.
+
+  Two normal-mode optimizations I noticed (independent of perf mode)
+
+  - The ocean Canvas rebuilds its two radial gradients and all wave Paths every frame; the animated path could reuse preallocated Path
+  objects (path.reset()) and skip gradient re-creation when only wavePhase changed. Optional — perf mode makes this moot on weak devices.
+  - parentIndexForConnector is called inside the draw lambda per row (~line 1000); it could be precomputed into connectorMap. Minor.
+
+  Bottom line: the perf-mode gating list in the plan is complete — background (the big one), connector math+draw, particles, animateItem,
+  chevron/alpha/pulse tweens. Nothing else in the codebase does hidden per-frame work; scrims, the rank Canvas, swipe feedback, and the
+  minute ticker are all cheap and functionally necessary, so performance mode genuinely reduces the app to "draw only what changed." Want
+  me to start implementing, beginning with the settings toggle?
+
+✻ Sautéed for 1m 9s
+
+❯ Okay, can you analyze all of the projects to find any good optimization you can do regardless of the performance mode or not?
+
+● I'll analyze the whole project — ViewModel/flows, repository/DB access, tree building, and UI recomposition patterns — for optimization
+  opportunities.
+
+  Read 3 files (ctrl+o to expand)
+
+❯ Not just animation. Continue.
+
+● Continuing the full-project sweep — checking the ranking math, sync engine, and remaining hot paths.
+
+  Read 1 file, listed 1 directory (ctrl+o to expand)
+
+● Analysis done — I read the full pipeline (ViewModel projection, repository, TaskTree, RankingSystem, sync) plus the UI layer earlier.
+  Findings ranked by real-world impact. Context to keep in mind: task counts are small (a personal tree, probably 50–500 items), so
+  quadratic CPU passes matter less than I/O amplification and main-thread work, which are the two genuine problems.
+
+  High impact
+
+  1. The entire UiState projection runs on the main thread.
+  The big combine in TodoListViewModel.kt:113-195 does all the heavy lifting — basePointsByTask, TaskTree.resolve, representative-leaf
+  resolution, and editor projections for every world — and stateIn(viewModelScope, ...) runs it on Dispatchers.Main. Every DB emission,
+  mode switch, and minute tick executes this on the UI thread. Fix: add .flowOn(Dispatchers.Default) before stateIn (the projection is
+  pure, so it's safe). This is the single best jank protection on weak devices.
+
+  2. Massive write amplification: every small mutation rewrites the whole table, row by row, outside a transaction.
+  TodoRepository.upsert (TodoRepository.kt:49-58) reads all items (including deleted), runs a full TaskTree.recompute, then
+  recomputed.forEach { upsertRaw(it) } — with no db.transaction wrapper, so each row is its own auto-commit transaction (an fsync each on
+  SQLite). Toggling one folder's expansion = N full-row writes + N commits. softDeleteSubtree has the same shape (two full rewrite loops,
+  no transaction). Two fixes, both cheap:
+  - Wrap the loops in db.transaction { } (matching replaceAll, which already does).
+  - Diff before writing: only upsert rows that actually changed vs. the freshly-read current list (compare the copies; recompute leaves
+  most items identical). This also shrinks sync traffic, since unchanged rows won't get touched updatedAt/syncedAt churn — worth checking,
+  because right now a recompute that bumps nothing still rewrites syncedAt=... state.
+
+  3. editorItemsByWorld projects every folder world on every emission.
+  TodoListViewModel.kt:167-172 runs the full projectEditorRows (itself per-row expensive, see #4) once per folder in the tree, on every DB
+  change and every 60-second clock tick — but only the current world and at most one staged world are ever rendered. The precompute
+  exists so the pager can stage a destination mid-gesture, but you only need: the base world, the focused world, the focused world's
+  parent, and the folders visible in the current world (the only possible one-gesture destinations). Restricting to that set turns O(all
+  folders × tree) into O(few × tree).
+
+  4. Hidden O(n) work per editor row → O(n²) per world.
+  Inside projectEditorRows (TodoListViewModel.kt:130-165), two calls rebuild full maps per row:
+  - TaskTree.rootIdFor(items, it.item.id) (line 163) — does items.filterNot{...}.associateBy{...} every call (TaskTree.kt:229-234). The
+  resolved tree already has byId; walk parents through tree.byId instead, or precompute a rootIdByItem map once per emission.
+  - TaskTree.hasActionableLeafDescendant(items, ...) (line 148) — rebuilds groupBy per task-folder row (TaskTree.kt:433-442). Give it a
+  variant that takes the already-resolved tree.
+
+  5. The tree is resolved from scratch 3+ times per emission.
+  Per emission: RankingSystem.basePointsByTask internally calls TaskTree.resolve (RankingSystem.kt:27), then the ViewModel calls
+  TaskTree.resolve(items) again (line 116), then TaskTree.currentRepresentativePath resolves a third time when rotators exist
+  (TaskTree.kt:411), and visibleEditorRows rebuilds its own byParent/byId per world. Since ResolvedTaskTree carries the memoization caches
+  (requiredCache, pathCache), each fresh resolve also throws the caches away. Fix: overload basePointsByTask, currentRepresentativePath,
+  and visibleEditorRows to accept a ResolvedTaskTree, resolve once at the top of the combine, and thread it through. Same applies inside
+  advanceResolvedRotators, which calls resolve(result) inside a loop (TaskTree.kt:471).
+
+  Medium impact
+
+  6. observeItems runs ensureRoots → full recompute on every DB emission (TodoRepository.kt:37), even though every write path already
+  recomputed before persisting. That's a redundant full-tree walk per emission; it could be a cheap invariant check (roots present,
+  orphans reparented) that only triggers the full ensureRoots when actually violated.
+
+  7. Repository upsert validation re-reads the whole table (getAllItems at TodoRepository.kt:50) just to check parent kind and
+  sibling-title uniqueness — two targeted SQL queries (selectById + a countSiblingsWithTitle query) would do, and would drop the full
+  recompute-on-upsert entirely if combined with #2's diffing.
+
+  8. The minute ticker reruns the whole pipeline even when nothing is due. clock (line 103) invalidates the combine every 60s to refresh
+  countdown strings — necessary — but it drags all of #3/#4/#5 with it. Once those are fixed this becomes cheap; alternatively countdown
+  formatting could move into the composable keyed on a shared minute-tick state, so the ViewModel projection only reruns on real data
+  changes. (Lower priority; do the others first.)
+
+  Minor (worth doing opportunistically)
+
+  - Comparator/allocation churn in TaskTree: timelineSort()/rotationSlotSort() construct new comparators per call, and both call
+  it.title.lowercase() per comparison (TaskTree.kt:525-536). Make them vals and consider caching the lowercase title.
+  - representativePath builds path + node lists per recursion step — O(depth²) allocations per path; an ArrayDeque walk would be flat.
+  Only matters for deep trees.
+  - Ocean background (from the earlier analysis): reuse Path objects via reset() and skip re-creating the two radial gradients each frame;
+  and elementScrim could cache its Brush per size. Normal-mode wins independent of performance mode.
+  - selectActiveItems / pendingSync queries: worth confirming Todo.sq has indexes on parentId, deleted, and syncedAt — at current data
+  sizes it's negligible, but it's one line each.
+
+  Recommended order: #1 and #2 first (main-thread jank + fsync-per-row are the only ones a user can currently feel), then #3–#5 as one
+  refactor (they share the "resolve once, thread it through" theme), then the rest opportunistically. None of these change behavior, and
+  :shared:desktopTest plus the e2e screenshot flow cover them.
+
+  Want me to start with #1 and #2?
+
+✻ Worked for 1m 35s
+
+❯ Okay, lastly before you create the new plan, there is something very complex I'm going to add. I want at the bottom to be to have an
+  undo and redo button. Like in both screens, when you do anything, it would save it so you can do an Ando or a rado. And the hard part
+  is to make sure it works with syncing. Now create the new plan with all of the optimization animations etc.
+
+  Read 1 file (ctrl+o to expand)
+
+● Plan(Design undo/redo system)
+  ⎿  Done (9 tool uses · 41.7k tokens · 1m 40s)
+  (ctrl+o to expand)
+
+● The undo/redo design is solid. One genuine product decision before I finalize — it touches the app's core philosophy:
+
+● User answered Claude's questions:
+  ⎿  · Should undoing a task completion/skip also revert the rank points (MMR) it granted or deducted? Note: your app's philosophy says
+     failure shouldn't be free — undo could be used to erase skip penalties. → Yes, full revert (Recommended)
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Sorry, ask me again. I pressed that on accident
+
+● User answered Claude's questions:
+  ⎿  · Should undoing a task completion/skip also revert the rank points (MMR) it granted or deducted? Note: your app's philosophy says
+     failure shouldn't be free — undo could be used to erase skip penalties. → yes, full revert, Also just something I remembered. I want
+     you at the end to run all of the tests and e2e test it and make sure everything actually works inside of app, I want you also to take
+     screenshots and the last one is to make sure the animation works by making the test generate a video which will be for me to watch
+     because u can't watch videos. And it would also generate a frame sheet which you can use to review the animtion But this is at the
+     very end. For now just assume the animation works so it can work on other stuff and leave the checking at the next stages.
+
+● Updated plan
+  ⎿  /plan to preview
+
+● User approved Claude's plan
+  ⎿  Plan saved to: ~/.claude/plans/beautiful-animation-currently-our-mossy-comet.md · /plan to edit
+     Animations + Performance Mode + Optimizations + Undo/Redo
+
+     Context
+
+     Four workstreams, combined into one plan in dependency order:
+     1. Performance optimizations (analyzed in conversation): the UiState projection runs on the main thread, and every small mutation
+     rewrites the whole table row-by-row without a transaction. These land first — the repo diff-write is a prerequisite for undo/redo,
+     and the projection fixes protect weak devices before we add animation load.
+     2. Animations: folder expand/collapse animation in the editor tree, a particle effect flying from a completed task to the rank ring
+     (which then animates its fill + pulses), and small tasteful extras. Aesthetic: dark/minimal, short quiet tweens, NO
+     glow/shimmer/overshoot.
+     3. Performance mode: a settings toggle that disables all non-essential visual work — static background (no infinite transition
+     composed), no connector-line computation/drawing (indentation kept), no particles/animations. Expensive work must not run, not merely
+     be hidden.
+     4. Undo/redo: buttons at the bottom of both screens; every user action undoable (including completion/skip with full MMR revert —
+     user confirmed); must be sync-safe (LWW by updatedAt); automatic mutations (timeouts, sync pulls) NOT undoable.
+
+     Deferred verification (user request): during implementation assume animations work; the full test/e2e/screenshot/video + frame sheet
+     pass happens as the final stage only.
+
+     Skills: follow .claude/skills/compose-expert and .claude/skills/compose-custom-ui for all Compose work. Never run whole-project
+     Gradle builds; one Gradle invocation at a time, scoped tasks only.
+
+     Key files:
+     - shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt (all shared UI, ~1400 lines)
+     - shared/src/commonMain/kotlin/com/todo/ui/theme/RailOceanBackground.kt
+     - shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt
+     - shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt + TodoStore.kt
+     - shared/src/commonMain/kotlin/com/todo/model/{TodoItem,TaskTree,RankingSystem}.kt
+     - shared/src/commonMain/kotlin/com/todo/sync/SyncEngine.kt (read-only reference: LWW by updatedAt, syncedAt == null = pending push)
+     - desktopTui: desktopTui/src/main/kotlin/com/todo/tui/{TodoTuiApp,onTodoKeyEvent}.kt
+
+     ---
+     Phase A — Performance optimizations
+
+     A1. Repository: transactions + diff-writes (prerequisite for undo)
+
+     TodoRepository.kt:
+     - upsert (line 49) and softDeleteSubtree (line 60) currently rewrite every recomputed row in auto-commit mode (one fsync per row;
+     toggling a folder = full-table rewrite). Wrap their write loops in db.transaction { } (as replaceAll already does).
+     - Diff before writing: compare each recomputed row against the freshly-read current list and upsertRaw only rows that actually
+     changed. replaceAll gets the same diff treatment (read current once, write only changed).
+
+     A2. Move UiState projection off the main thread
+
+     TodoListViewModel.kt:113-195: add .flowOn(Dispatchers.Default) to the uiState combine chain before .stateIn(...). The projection is
+     pure; this is safe and is the single best jank fix.
+
+     A3. Resolve the tree once per emission; kill per-row O(n) rebuilds
+
+     - Resolve TaskTree.resolve(items) once at the top of the combine; add overloads accepting a ResolvedTaskTree for
+     RankingSystem.basePointsByTask (currently re-resolves internally, RankingSystem.kt:27), TaskTree.currentRepresentativePath
+     (TaskTree.kt:411), and TaskTree.visibleEditorRows.
+     - In projectEditorRows (TodoListViewModel.kt:130-165): replace per-row TaskTree.rootIdFor(items, id) (rebuilds associateBy per call)
+     with a walk over tree.byId, and give hasActionableLeafDescendant a ResolvedTaskTree-based variant (currently rebuilds groupBy per
+     row, TaskTree.kt:433).
+     - advanceResolvedRotators (TaskTree.kt:458-491): hoist resolve(result) out of the per-ancestor loop where possible.
+
+     A4. Restrict editorItemsByWorld to reachable worlds
+
+     TodoListViewModel.kt:167-172 projects every folder world on every emission. Only project: base world, focused world, focused world's
+     parent, and folders visible in the current world (the only one-gesture pager destinations).
+
+     A5. Minor (do opportunistically, no dedicated effort)
+
+     - timelineSort()/rotationSlotSort() → cached val comparators (TaskTree.kt:525-536).
+     - observeItems (TodoRepository.kt:37): replace unconditional ensureRoots per emission with a cheap invariant check that only runs the
+     full recompute when roots are missing/orphans exist.
+
+     Compile gate after Phase A: ./gradlew :shared:desktopTest then :shared:compileKotlinDesktop.
+
+     Phase B — Performance mode setting
+
+     1. AppSettings (model/TodoItem.kt:63) gains val performanceMode: Boolean = false (@Serializable default → sync wire-compatible).
+     2. TodoRepository: new sync-meta key settings_performance_mode, read/write in getSettings/setSettings (pattern:
+     SETTINGS_RANK_TARGET_KEY).
+     3. TodoListViewModel.updatePerformanceMode(enabled) modeled on updateRankTargetMmr but settings.value.copy(...) (no profile
+     normalization).
+     4. TodoScreen: new param onUpdatePerformanceMode; first Switch row in RailSettingsSheet (~line 1341), applies immediately. Derive val
+     perfMode = uiState.settings.performanceMode once, pass as plain Boolean.
+     5. Call sites: androidApp/.../MainActivity.kt, desktopApp/.../TodoApp.kt.
+
+     Phase C — Animations (gated on !perfMode)
+
+     C1. Ocean background static variant
+
+     RailOceanBackground.kt: extract Canvas body into DrawScope.drawOcean(...); add animated: Boolean = true param. animated == false
+     branch never composes rememberInfiniteTransition — draws once with fixed mid-cycle constants (no state reads → redraws only on
+     resize). While refactoring, apply the normal-mode wins: reuse Path objects (reset()) and don't rebuild the two radial gradients when
+     only wavePhase changed. TodoScreen:216: animated = !perfMode.
+
+     C2. Tree expand/collapse
+
+     RailEditorTree rows (keys already stable on row.item.id): Modifier.animateItem(fadeInSpec = tween(180, LinearOutSlowInEasing),
+     placementSpec = tween(220, FastOutSlowInEasing), fadeOutSpec = tween(120)), plain Modifier when perfMode. Chevron: single "▸" rotated
+     via graphicsLayer { rotationZ } + animateFloatAsState(if (expanded) -90f else 0f, tween(180)); conditional text when perfMode.
+
+     C3. Connector gating (perf mode skips computation entirely)
+
+     RailEditorTree: activeEdges = if (perfMode) emptySet() else remember(...); same for connectorMap; connectorModifier = if (perfMode)
+     Modifier else Modifier.drawBehind {...}. laneOffset/laneAreaWidth untouched — indentation preserved.
+
+     C4. Completion particles (row → rank ring)
+
+     New shared/.../ui/RailCompletionEffects.kt:
+     - ParticleBurst(start, end, color, startNanos, seeds) — ~12 particles × (angle, speed, ctrlJitter, delay 20–40ms stagger,
+     sizeFactor). Position = pure function of t over ~650ms: radial scatter (t 0–0.2) → quadratic Bézier with perpendicular jitter,
+     ease-in (accelerate into the ring), alpha fade last 15%. Plain drawCircle 1.5–3dp, rarity color, no blur/glow.
+     - CompletionEffectOverlay(state): LaunchedEffect + withFrameNanos loop only while bursts exist; frame-time state read only in the
+     draw phase (zero recomposition); retire bursts, bump arrivalTick.
+     - Coordinates in root space (per compose-custom-ui skill: plain mutableStateOf<Offset?> holders overwritten unconditionally, no keyed
+     remembers). Ring center via onGloballyPositioned on RailRankModule's 148.dp Box; row position read at click time from the row's own
+     coordinates. Off-screen ring fallback: Offset(width/2, -40f).
+     - Mount overlay as last child of TodoScreen's root Box; trigger at the live completion site RailMainOverview's clickable {
+     onMarkSuccess(...) } (TodoScreen.kt:363 — NOT the dead RailMainList swipe code at 637+). Never composed when perfMode.
+
+     C5. Rank ring
+
+     RailRankModule (~584): sweep via animateFloatAsState(progress, tween(800, FastOutSlowInEasing)) read in draw phase (raw value when
+     perfMode); arrival pulse LaunchedEffect(arrivalTick) scale 1f→1.03f→1f soft spring via graphicsLayer (skipped in perfMode). Percent
+     text keeps snapping.
+
+     C6. Small extras
+
+     Completed-row alpha dim → animateFloatAsState(tween(250)); a tiny scale dip on the completed row at tap. Nothing else.
+
+     desktopTui: no animation surface — no TUI changes for B/C (state in commit message).
+
+     Phase D — Undo/redo (sync-safe, session-scoped)
+
+     Design: snapshot + diff-writeback (inverse-command is unmaintainable given resolveLeafOutcome/recompute cascades; ≤500 items makes
+     snapshots free).
+
+     D1. UndoManager
+
+     New shared/.../viewmodel/UndoManager.kt:
+     - UndoSnapshot(label, items: List<TodoItem> /* getAllItems incl. deleted, post-recompute */, profile: RankingProfile).
+     - UndoManager(cap = 50): undo/redo ArrayDeques, canUndo/canRedo StateFlows, record (clears redo), popUndo(current)/popRedo(current).
+     - TodoItem.contentEquals(other) helper ignoring updatedAt/syncedAt (so markSynced-only changes diff as unchanged).
+
+     D2. Recording
+
+     In TodoListViewModel, recordingUndo(label) { block }: snapshot getAllItems()+getProfile() before, run block, record only if state
+     actually changed. Wrap: addItem, updateItem, deleteItem, moveItem, setRotationChild, advanceItem (markSuccess/markSkip). Move
+     addItem/updateItem/deleteItem bodies under mutationMutex.withLock (correctness fix) so snapshot+mutation is atomic vs the 60s tick.
+     NOT recorded: refreshOverdueTasks (timeout failure must stay costly — philosophy), sync() pulls, toggleExpanded (view-state noise;
+     also keeps addItem's internal expand inside one undo step), updateRankTargetMmr, clock tick.
+
+     D3. undo()/redo() algorithm
+
+     Under mutationMutex: pop snapshot (pushing current state to the opposite stack); diff snapshot vs current by id using contentEquals:
+     - Differing/missing rows → restore snapshot content with updatedAt = now, syncedAt = null (fresh LWW timestamp propagates the undo to
+     other devices; pending-push flag pushes it).
+     - Rows created after the snapshot → soft-delete with fresh timestamps (tombstone must propagate; never hard-delete).
+     - Untouched rows (including unrelated remote changes since the snapshot) → not written, never clobbered.
+     - Merge + TaskTree.recompute + replaceAll (diff-write from A1 keeps this cheap).
+     - Profile: if rank/MMR differ, restore with updatedAt = now and update profile.value — full MMR revert per user decision.
+     - Known/accepted semantics: if a pull changed the same row after the snapshot, an explicit local undo wins LWW. Document in code
+     comment.
+     Edge cases covered by the snapshot approach: completion undo restores nextDueAt/lastOutcomeAt/rotator advance fields/MMR in one diff;
+     delete undo just flips soft-delete flags; stale-gesture guard in advanceItem still works post-undo.
+
+     D4. UI
+
+     - UiState gains canUndo/canRedo; combine in the uiState flow.
+     - TodoScreen: slim right-aligned Row of two IconButtons (↩ undo / ↪ redo) at the very bottom of the content column, visible in BOTH
+     modes, in the thumb zone per the reachability rule; disabled tint RailColors.faint when the stack is empty.
+     - desktopTui parity: keys u (undo) / r (redo) in onTodoKeyEvent.kt browsing mode (verify r unbound first; fallback Ctrl+R), wired in
+     TodoTuiApp.kt, shown in the key-hint footer.
+
+     D5. Tests (shared/src/commonTest/.../viewmodel/UndoRedoTest.kt)
+
+     Fake TodoStore pattern from existing repo tests. Cases: undo add (soft-delete, syncedAt == null, fresh updatedAt) + redo; undo
+     subtree delete; undo markSuccess restores nextDueAt/lastOutcomeAt/rotation fields/MMR with bumped profile.updatedAt; undo markSkip
+     (half penalty restored); diff-write leaves unrelated remotely-changed rows untouched; restored rows appear in pendingSync(); new
+     mutation clears redo; cap eviction; empty-stack no-ops; refreshOverdueTasks/toggleExpanded record nothing; contentEquals ignores sync
+     bookkeeping.
+
+     Phase E — Final verification (deferred to the very end, per user)
+
+     One Gradle invocation at a time:
+     1. ./gradlew :shared:desktopTest (includes UndoRedoTest + existing ConnectorColorMappingTest).
+     2. Scoped compiles: :shared:compileKotlinDesktop, :desktopApp:compileKotlinDesktop, :androidApp:compileDebugKotlin,
+     :desktopTui:compileKotlin.
+     3. ./scripts/e2e-desktop.sh → review artifacts/e2e/*.png: rank ring, undo/redo buttons present at bottom of both screens, connector
+     lines on.
+     4. Perf-mode pass: seed settings_performance_mode=true (extend scripts/seed-e2e-db.sh) → screenshots show no connectors, indentation
+     intact; two consecutive background screenshots pixel-identical (proves infinite transition gone).
+     5. Animation video for the user + frame sheet for review: launch the desktop app with the e2e DB, record ~15s with ffmpeg -f x11grab
+     while driving the app via keyboard (NOTE from memory: xdotool synthetic clicks don't reach the desktopApp window here — keyboard
+     events and window management do; drive completion/expand via keyboard or seed a state where keyboard alone suffices). Save
+     artifacts/e2e/animations.mp4 for the user to watch. Then extract a frame sheet (ffmpeg -vf "select=..." + tile montage, e.g. 6×6 grid
+     at ~10fps) to artifacts/e2e/animations-frames.png and review it: particles visible mid-flight between row and ring, ring sweep
+     advancing, expand/collapse rows mid-fade, no visual glitches.
+     6. Undo/redo in-app check via the e2e harness: complete a task, screenshot (ring/MMR changed), press undo, screenshot (restored),
+     redo, screenshot.
+
+● Plan approved. Setting up task tracking, then starting Phase A.
+● Starting A1 — repository transactions + diff-writes.
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 20 lines, removed 1 line
+      34          db.todoQueries.selectActiveItems()
+      35              .asFlow()
+      36              .mapToList(Dispatchers.Default)
+      37 -            .map { rows -> TaskTree.ensureRoots(rows.map { it.toDomain() }) }
+      37 +            .map { rows ->
+      38 +                val items = rows.map { it.toDomain() }
+      39 +                // Every write path already persists post-recompute state; only pay for the full
+      40 +                // ensureRoots walk when the structural invariants are actually violated.
+      41 +                if (hasRootInvariants(items)) items else TaskTree.ensureRoots(items)
+      42 +            }
+      43
+      44 +    private fun hasRootInvariants(items: List<TodoItem>): Boolean {
+      45 +        val rootIds = com.todo.model.ROOT_IDS_IN_EDITOR_ORDER
+      46 +        var rootsFound = 0
+      47 +        for (item in items) {
+      48 +            if (item.id in rootIds) {
+      49 +                if (item.parentId != null) return false
+      50 +                rootsFound++
+      51 +            } else if (item.parentId == null) {
+      52 +                return false
+      53 +            }
+      54 +        }
+      55 +        return rootsFound == rootIds.size
+      56 +    }
+      57 +
+      58      override suspend fun getById(id: String): TodoItem? = withContext(Dispatchers.Default) {
+      59          db.todoQueries.selectById(id).executeAsOneOrNull()?.toDomain()
+      60      }
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 18 lines, removed 13 lines
+      60      }
+      61
+      62      override suspend fun replaceAll(items: List<TodoItem>) = withContext(Dispatchers.Default) {
+      63 -        db.transaction {
+      64 -            items.forEach { upsertRaw(it) }
+      65 -        }
+      63 +        writeChanged(getAllItems(), items)
+      64      }
+      65
+      66      override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
+      69 -        val current = TaskTree.ensureRoots(getAllItems())
+      67 +        val stored = getAllItems()
+      68 +        val current = TaskTree.ensureRoots(stored)
+      69          val parent = item.parentId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
+      70          if (parent?.kind == NodeKind.TASK) return@withContext
+      71          if (item.kind == NodeKind.TASK && current.any { it.parentId == item.id && !it.deleted }) return@withContext
+      72          if (TaskTree.hasSiblingTitle(current, item.parentId, item.title, excludingId = item.id)) return@withContext
+      73          val merged = current.filterNot { it.id == item.id } + item
+      75 -        val recomputed = TaskTree.recompute(merged)
+      76 -        recomputed.forEach { upsertRaw(it) }
+      74 +        writeChanged(stored, TaskTree.recompute(merged))
+      75      }
+      76
+      77      override suspend fun softDeleteSubtree(id: String, now: Long) = withContext(Dispatchers.Default) {
+      80 -        val current = TaskTree.ensureRoots(getAllItems())
+      78 +        val stored = getAllItems()
+      79 +        val current = TaskTree.ensureRoots(stored)
+      80          val ids = TaskTree.subtreeIds(current, id)
+      82 -        current.forEach { item ->
+      83 -            if (item.id in ids) {
+      84 -                upsertRaw(item.copy(deleted = true, updatedAt = now))
+      85 -            }
+      86 -        }
+      81 +        val removed = current.filter { it.id in ids }.map { it.copy(deleted = true, updatedAt = now) }
+      82          val parentId = current.firstOrNull { it.id == id }?.parentId
+      83          val survivors = current.filter { it.id !in ids }.map { if (it.id == parentId) it.copy(updatedAt = now) else it }
+      89 -        TaskTree.recompute(survivors).forEach { upsertRaw(it) }
+      84 +        writeChanged(stored, TaskTree.recompute(survivors) + removed)
+      85      }
+      86
+      87 +    /** Writes only rows that differ from what is already stored, in one transaction. */
+      88 +    private fun writeChanged(stored: List<TodoItem>, desired: List<TodoItem>) {
+      89 +        val storedById = stored.associateBy { it.id }
+      90 +        val changed = desired.filter { storedById[it.id] != it }
+      91 +        if (changed.isEmpty()) return
+      92 +        db.transaction {
+      93 +            changed.forEach { upsertRaw(it) }
+      94 +        }
+      95 +    }
+      96 +
+      97      override suspend fun getAllItems(): List<TodoItem> = withContext(Dispatchers.Default) {
+      98          db.todoQueries.selectAllIncludingDeleted().executeAsList().map { it.toDomain() }
+      99      }
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 1 line, removed 2 lines
+      144      override suspend fun ensureDayRoot() = withContext(Dispatchers.Default) {
+      145          val now = Clock.System.now().toEpochMilliseconds()
+      146          val items = db.todoQueries.selectAllIncludingDeleted().executeAsList().map { it.toDomain() }
+      147 -        val ensured = TaskTree.ensureRoots(items, now)
+      148 -        ensured.forEach { upsertRaw(it) }
+      147 +        writeChanged(items, TaskTree.ensureRoots(items, now))
+      148      }
+      149
+      150      private fun upsertRaw(item: TodoItem) {
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Error editing file
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 1 line, removed 1 line
+      42              }
+      43
+      44      private fun hasRootInvariants(items: List<TodoItem>): Boolean {
+      45 -        val rootIds = com.todo.model.ROOT_IDS_IN_EDITOR_ORDER
+      45 +        val rootIds = ROOT_IDS_IN_EDITOR_ORDER
+      46          var rootsFound = 0
+      47          for (item in items) {
+      48              if (item.id in rootIds) {
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 1 line
+      10  import com.todo.model.DEFAULT_ICON
+      11  import com.todo.model.DEFAULT_RANK_TARGET_MMR
+      12  import com.todo.model.NodeKind
+      13 +import com.todo.model.ROOT_IDS_IN_EDITOR_ORDER
+      14  import com.todo.model.Rank
+      15  import com.todo.model.RankingProfile
+      16  import com.todo.model.TaskRarity
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Now the TaskTree and RankingSystem overloads (A3), then the ViewModel rewrite (A2–A4).
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TaskTree.kt)
+  ⎿  Error editing file
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TaskTree.kt)
+  ⎿  Added 6 lines, removed 2 lines
+      532          return path.reversed()
+      533      }
+      534
+      535 -    private fun timelineSort(): Comparator<TodoItem> = compareBy<TodoItem>(
+      535 +    private val TIMELINE_SORT: Comparator<TodoItem> = compareBy(
+      536          { it.effectiveScheduledTimeMinutes },
+      537          { it.title.lowercase() },
+      538          { it.id },
+      539      )
+      540
+      541 -    private fun rotationSlotSort(): Comparator<TodoItem> = compareBy<TodoItem>(
+      541 +    private val ROTATION_SLOT_SORT: Comparator<TodoItem> = compareBy(
+      542          { it.sortPosition ?: Long.MAX_VALUE },
+      543          { it.effectiveScheduledTimeMinutes },
+      544          { it.title.lowercase() },
+      545          { it.id },
+      546      )
+      547 +
+      548 +    private fun timelineSort(): Comparator<TodoItem> = TIMELINE_SORT
+      549 +
+      550 +    private fun rotationSlotSort(): Comparator<TodoItem> = ROTATION_SLOT_SORT
+      551  }
+● Update(shared/src/commonMain/kotlin/com/todo/model/TaskTree.kt)
+  ⎿  Added 9 lines
+      223          }
+      224
+      225          fun timeoutEligibleLeaves(now: Long): List<TodoItem> = timeoutEligibleLeaves(rootId = null, now = now)
+      226 +
+      227 +        fun rootIdFor(itemId: String): String? {
+      228 +            var current = byId[itemId]
+      229 +            while (current != null && current.id !in ROOT_IDS_IN_EDITOR_ORDER) current = current.parentId?.let(byId::get
+          +)
+      230 +            return current?.id
+      231 +        }
+      232 +
+      233 +        fun hasActionableLeafDescendant(rootId: String): Boolean =
+      234 +            children(rootId).any { child -> child.kind == NodeKind.TASK || hasActionableLeafDescendant(child.id) }
+      235      }
+      236
+      237      fun resolve(items: List<TodoItem>): ResolvedTaskTree = ResolvedTaskTree(items)
+
+● Now the tree-based visibleEditorRows overload and the advanceResolvedRotators hoist:
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TaskTree.kt)
+  ⎿  Error editing file
+
+● The file drifted from my earlier read — let me re-read that region.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● The file has newer content than my earlier read (a hasChildren field was added). Adapting to the current version:
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TaskTree.kt)
+  ⎿  Added 13 lines, removed 7 lines
+      316       * Rows for the editor, optionally rooted at a folder-like node. A focused root is
+      317       * always traversed for this projection without changing its persisted expansion.
+      318       */
+      319 -    fun visibleEditorRows(items: List<TodoItem>, focusedRootId: String? = null): List<TreeNodeRow> {
+      320 -        val active = items.filter { !it.deleted }
+      321 -        val byParent = active.groupBy { it.parentId }
+      322 -        val byId = active.associateBy { it.id }
+      319 +    fun visibleEditorRows(items: List<TodoItem>, focusedRootId: String? = null): List<TreeNodeRow> =
+      320 +        visibleEditorRows(resolve(items), focusedRootId)
+      321 +
+      322 +    fun visibleEditorRows(tree: ResolvedTaskTree, focusedRootId: String? = null): List<TreeNodeRow> {
+      323 +        val byParent = tree.childrenByParent
+      324 +        val byId = tree.byId
+      325          val rows = mutableListOf<TreeNodeRow>()
+      326
+      327          fun walk(parentId: String?, depth: Int, forceExpanded: Boolean = false) {
+      328              val parent = parentId?.let(byId::get)
+      327 -            val siblingComparator = if (parent?.kind == NodeKind.ROTATING_FOLDER) rotationSlotSort() else timelineSort()
+      328 -            val siblings = byParent[parentId].orEmpty().sortedWith(siblingComparator).let { list ->
+      329 -                if (parentId == null) list.sortedBy { ROOT_IDS_IN_EDITOR_ORDER.indexOf(it.id).takeIf { index -> index >=
+          - 0 } ?: Int.MAX_VALUE } else list
+      329 +            // childrenByParent is already timeline-sorted; only rotation slots and roots re-sort.
+      330 +            val siblings = byParent[parentId].orEmpty().let { list ->
+      331 +                when {
+      332 +                    parent?.kind == NodeKind.ROTATING_FOLDER -> list.sortedWith(rotationSlotSort())
+      333 +                    parentId == null -> list.sortedBy { ROOT_IDS_IN_EDITOR_ORDER.indexOf(it.id).takeIf { index -> index
+          +>= 0 } ?: Int.MAX_VALUE }
+      334 +                    else -> list
+      335 +                }
+      336              }
+      337              siblings.forEach { item ->
+      338                  val children = byParent[item.id].orEmpty()
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TaskTree.kt)
+  ⎿  Added 3 lines, removed 1 line
+      507                  updatedAt = now,
+      508              )
+      509              result = result.map { if (it.id == updated.id) updated else it }
+      510 -            resolve(result).requiredLeaves(next, now).forEach { leaf ->
+      510 +            // `next`'s subtree is untouched by the rotator pointer update, so the pre-update
+      511 +            // resolve is still valid for its required leaves — no second resolve needed.
+      512 +            tree.requiredLeaves(next, now).forEach { leaf ->
+      513                  val due = RecurringTaskScheduler.advance(cadence, leaf.effectiveScheduledDay, leaf.effectiveScheduledTim
+           eMinutes, now)
+      514                  result = result.map { if (it.id == leaf.id) leaf.copy(nextDueAt = due, updatedAt = now) else it }
+      515              }
+
+● Now the basePointsByTask overload in RankingSystem:
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/RankingSystem.kt)
+  ⎿  Added 5 lines, removed 4 lines
+      22          TIMEOUT_FAIL,
+      23      }
+      24
+      25 -    fun basePointsByTask(items: List<TodoItem>, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): Map<St
+         -ring, Int> {
+      26 -        val active = items.filter { !it.deleted }
+      27 -        val snapshot = TaskTree.resolve(active)
+      25 +    fun basePointsByTask(items: List<TodoItem>, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): Map<St
+         +ring, Int> =
+      26 +        basePointsByTask(TaskTree.resolve(items), now)
+      27 +
+      28 +    fun basePointsByTask(snapshot: TaskTree.ResolvedTaskTree, now: Long = kotlin.time.Clock.System.now().toEpochMilliseco
+         +nds()): Map<String, Int> {
+      29          val result = mutableMapOf<String, Int>()
+      29 -        val roots = ROOT_IDS_IN_EDITOR_ORDER.mapNotNull { id -> active.firstOrNull { it.id == id } }
+      30 +        val roots = ROOT_IDS_IN_EDITOR_ORDER.mapNotNull(snapshot.byId::get)
+      31          if (roots.isEmpty()) return result
+      32
+      33          fun hasLeaf(node: TodoItem): Boolean {
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Error editing file
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Error editing file
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Error editing file
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Error editing file
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 1 line, removed 1 line
+      113
+      114      val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId, editorPathError) { input, now, reque
+           stedFocusedRootId, pathError ->
+      115          val (items, mode, profile, settings) = input
+      116 -        val points = RankingSystem.basePointsByTask(items, now)
+      116          val tree = TaskTree.resolve(items)
+      117 +        val points = RankingSystem.basePointsByTask(tree, now)
+      118          val representativeLeaves = tree.representativeLeaves(rootId = null, now = now)
+      119          fun project(leaves: List<TodoItem>, limit: Int) = leaves.take(limit).map {
+      120                  MainTaskUi(
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 1 line, removed 1 line
+      128          val sharedItems = project(representativeLeaves, 4)
+      129          val rootMainItems = ROOT_IDS_IN_EDITOR_ORDER.associateWith { rootId -> project(tree.representativeLeaves(rootId,
+            now), 4) }
+      130          val mainItems = sharedItems
+      131 -        fun projectEditorRows(rootId: String?): List<EditorTaskUi> = TaskTree.visibleEditorRows(items, rootId).map {
+      131 +        fun projectEditorRows(rootId: String?): List<EditorTaskUi> = TaskTree.visibleEditorRows(tree, rootId).map {
+      132              val representativePath = if ((it.item.kind == NodeKind.TASK_FOLDER || it.item.kind == NodeKind.ROTATING_FOLD
+           ER) && it.canExpand) {
+      133                  tree.representativePath(it.item, now)
+      134              } else {
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)  ⎿  Added 1 line, removed 1 line
+      147                  hasChildren = it.hasChildren,
+      148                  showEmptyTaskFolderWarning = it.item.kind == NodeKind.TASK_FOLDER &&
+      149                      it.hasChildren &&
+      150 -                    !TaskTree.hasActionableLeafDescendant(items, it.item.id),
+      150 +                    !tree.hasActionableLeafDescendant(it.item.id),
+      151                  basePoints = points[it.item.id] ?: 0,
+      152                  rarityLabel = RankingSystem.rarityLabel(displayRarity),
+      153                  rarityToken = displayRarity.name,
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 1 line, removed 1 line
+      162                  canMoveDown = rotatingParent != null && siblingIndex >= 0 && siblingIndex < siblings.lastIndex,
+      163                  rotationSlotIndex = if (rotatingParent != null && siblingIndex >= 0) siblingIndex + 1 else null,
+      164                  isCurrentRotationSlot = currentRotationChildId == it.item.id,
+      165 -                cadence = rootCadence(TaskTree.rootIdFor(items, it.item.id) ?: DAY_ROOT_ID),
+      165 +                cadence = rootCadence(tree.rootIdFor(it.item.id) ?: DAY_ROOT_ID),
+      166              )
+      167          }
+      168          val validFocusedRootId = TaskTree.validFocusedEditorRootId(items, requestedFocusedRootId)
+
+● Now A4 (restrict worlds) and the day-root path via the shared tree:
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 15 lines, removed 6 lines
+      166              )
+      167          }
+      168          val validFocusedRootId = TaskTree.validFocusedEditorRootId(items, requestedFocusedRootId)
+      169 -        val worldRoots = listOf<String?>(null) + tree.activeItems
+      170 -            .filter { TaskTree.validFocusedEditorRootId(items, it.id) != null }
+      171 -            .map { it.id }
+      169 +        val editorRows = projectEditorRows(validFocusedRootId)
+      170 +        // Only worlds reachable in one pager gesture are staged: the base tree, the focused
+      171 +        // world and its ancestor chain (back-drag), and container rows visible in the focused
+      172 +        // world (forward-drag). Projecting every folder world was the pipeline's biggest cost.
+      173 +        val worldRoots = buildList<String?> {
+      174 +            add(null)
+      175 +            var cursor: String? = validFocusedRootId
+      176 +            while (cursor != null) {
+      177 +                add(cursor)
+      178 +                cursor = tree.byId[cursor]?.parentId
+      179 +            }
+      180 +            editorRows.forEach { row -> if (!row.isLeafTask && row.item.id != validFocusedRootId) add(row.item.id) }
+      181 +        }.distinct()
+      182          val editorItemsByWorld = worldRoots.associate { rootId ->
+      173 -            (rootId ?: BASE_EDITOR_WORLD_KEY) to projectEditorRows(rootId)
+      183 +            (rootId ?: BASE_EDITOR_WORLD_KEY) to if (rootId == validFocusedRootId) editorRows else projectEditorRows(roo
+          +tId)
+      184          }
+      175 -        val editorRows = editorItemsByWorld[validFocusedRootId ?: BASE_EDITOR_WORLD_KEY].orEmpty()
+      185          val currentTask = representativeLeaves.firstOrNull()
+      186          // The day root is the task-folder for everything: this is the single continuous chain
+      187          // from the root down to the globally most-urgent leaf, used to highlight that path.
+      179 -        val dayRootPath = TaskTree.currentRepresentativePath(items, DAY_ROOT_ID)
+      188 +        val dayRootPath = tree.byId[DAY_ROOT_ID]?.let { tree.representativePath(it, now) }
+      189          UiState(
+      190              mainItems = mainItems,
+      191              sharedItems = sharedItems,
+
+● A2 — move the projection off the main thread:
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      203              editorPathError = pathError,
+      204          )
+      205      }.catch { emit(UiState(error = it.message)) }
+      206 +        // The projection above is pure but heavy; keep it off the main thread.
+      207 +        .flowOn(Dispatchers.Default)
+      208          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
+      209
+      210      init {
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      22  import kotlinx.coroutines.flow.SharingStarted
+      23  import kotlinx.coroutines.flow.StateFlow
+      24  import kotlinx.coroutines.flow.catch
+      25 +import kotlinx.coroutines.Dispatchers
+      26  import kotlinx.coroutines.flow.combine
+      27 +import kotlinx.coroutines.flow.flowOn
+      28  import kotlinx.coroutines.flow.stateIn
+      29  import kotlinx.coroutines.delay
+      30  import kotlinx.coroutines.launch
+
+  Ran 1 shell command (ctrl+o to expand)
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TodoItem.kt)
+  ⎿  File must be read first
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 1 line
+      28          private const val PROFILE_MMR_KEY = "profile_mmr"
+      29          private const val PROFILE_UPDATED_AT_KEY = "profile_updated_at"
+      30          private const val SETTINGS_RANK_TARGET_KEY = "settings_rank_target_mmr"
+      31 +        private const val SETTINGS_PERFORMANCE_MODE_KEY = "settings_performance_mode"
+      32          private const val SETTINGS_UPDATED_AT_KEY = "settings_updated_at"
+      33      }
+      34
+
+● Update(shared/src/commonMain/kotlin/com/todo/repository/TodoRepository.kt)
+  ⎿  Added 3 lines, removed 1 line
+      134      override suspend fun getSettings(): AppSettings = withContext(Dispatchers.Default) {
+      135          val rankTarget = db.todoQueries.getSyncMeta(SETTINGS_RANK_TARGET_KEY).executeAsOneOrNull()?.toIntOrNull()
+      136              ?: DEFAULT_RANK_TARGET_MMR
+      137 +        val performanceMode = db.todoQueries.getSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY).executeAsOneOrNull()?.toBooleanS
+          +trictOrNull() ?: false
+      138          val updatedAt = db.todoQueries.getSyncMeta(SETTINGS_UPDATED_AT_KEY).executeAsOneOrNull()?.toLongOrNull() ?: 0L
+      138 -        AppSettings(rankTargetMmr = rankTarget, updatedAt = updatedAt)
+      139 +        AppSettings(rankTargetMmr = rankTarget, performanceMode = performanceMode, updatedAt = updatedAt)
+      140      }
+      141
+      142      override suspend fun setSettings(settings: AppSettings): Unit = withContext(Dispatchers.Default) {
+      143          db.todoQueries.upsertSyncMeta(SETTINGS_RANK_TARGET_KEY, settings.rankTargetMmr.toString())
+      144 +        db.todoQueries.upsertSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY, settings.performanceMode.toString())
+      145          db.todoQueries.upsertSyncMeta(SETTINGS_UPDATED_AT_KEY, settings.updatedAt.toString())
+      146      }
+      147
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/model/TodoItem.kt)
+  ⎿  Added 2 lines
+      63  @Serializable
+      64  data class AppSettings(
+      65      val rankTargetMmr: Int = 12_000,
+      66 +    /** Disables all non-essential visual work (animated background, particles, connector lines). */
+      67 +    val performanceMode: Boolean = false,
+      68      val updatedAt: Long = 0L,
+      69  )
+      70
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 1 line, removed 1 line
+      450          val sanitized = value.coerceAtLeast(1)
+      451          val now = Clock.System.now().toEpochMilliseconds()
+      452          viewModelScope.launch {
+      453 -            val updatedSettings = AppSettings(rankTargetMmr = sanitized, updatedAt = now)
+      453 +            val updatedSettings = settings.value.copy(rankTargetMmr = sanitized, updatedAt = now)
+      454              repo.setSettings(updatedSettings)
+      455              settings.value = updatedSettings
+      456              val normalizedProfile = RankingSystem.normalize(repo.getProfile().rank, repo.getProfile().rankMmr, repo.getP
+           rofile().updatedAt, sanitized)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 9 lines
+      459          }
+      460      }
+      461
+      462 +    fun updatePerformanceMode(enabled: Boolean) {
+      463 +        val now = Clock.System.now().toEpochMilliseconds()
+      464 +        viewModelScope.launch {
+      465 +            val updatedSettings = settings.value.copy(performanceMode = enabled, updatedAt = now)
+      466 +            repo.setSettings(updatedSettings)
+      467 +            settings.value = updatedSettings
+      468 +        }
+      469 +    }
+      470 +
+      471      private fun loadProfile() {
+      472          viewModelScope.launch { profile.value = repo.getProfile() }
+      473      }
+
+● Now the UI: TodoScreen param + Switch in the settings sheet:
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line
+      201      onMoveItem: (String, Int) -> Unit,
+      202      onSetRotationChild: (String, String) -> Unit,
+      203      onUpdateRankTargetMmr: (Int) -> Unit,
+      204 +    onUpdatePerformanceMode: (Boolean) -> Unit,
+      205      onSetFocusedEditorRoot: (String?) -> Unit,
+      206      onNavigateEditorPath: (String) -> Unit,
+      207      openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines
+      306              )
+      307              is RailSheet.Settings -> RailSettingsSheet(
+      308                  rankTargetMmr = uiState.settings.rankTargetMmr,
+      309 +                performanceMode = uiState.settings.performanceMode,
+      310 +                onUpdatePerformanceMode = onUpdatePerformanceMode,
+      311                  onDismiss = { activeSheet = null },
+      312                  onSave = {
+      313                      onUpdateRankTargetMmr(it)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 18 lines, removed 1 line
+      1407
+      1408  @OptIn(ExperimentalMaterial3Api::class)
+      1409  @Composable
+      1410 -private fun RailSettingsSheet(rankTargetMmr: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit
+           -, sans: FontFamily) {
+      1410 +private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, onUpdatePerformanceMode: (Boolean) -> Unit,
+           + onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
+      1411      var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
+      1412      ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+      1413          Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.
+            spacedBy(14.dp)) {
+      1414              Text("Settings", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold
+            )
+      1415 +            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+      1416 +                Column(Modifier.weight(1f)) {
+      1417 +                    Text("Performance mode", color = RailColors.text, fontFamily = sans, fontSize = 14.sp)
+      1418 +                    Text("Disables animations and decorative visuals", color = RailColors.faint, fontFamily = sans, fon
+           +tSize = 12.sp)
+      1419 +                }
+      1420 +                Switch(
+      1421 +                    checked = performanceMode,
+      1422 +                    onCheckedChange = onUpdatePerformanceMode,
+      1423 +                    colors = SwitchDefaults.colors(
+      1424 +                        checkedThumbColor = RailColors.bg,
+      1425 +                        checkedTrackColor = RailColors.green,
+      1426 +                        uncheckedThumbColor = RailColors.dim,
+      1427 +                        uncheckedTrackColor = RailColors.field,
+      1428 +                        uncheckedBorderColor = RailColors.fieldBorder,
+      1429 +                    ),
+      1430 +                )
+      1431 +            }
+      1432              Text("Rank target MMR", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+      1433              OutlinedTextField(value = value, onValueChange = { value = it.filter(Char::isDigit) }, label = { Text("Targ
+            et") }, singleLine = true, colors = railFieldColors())
+      1434              OutlinedButton(onClick = onOpenHints, modifier = Modifier.fillMaxWidth()) { Text("Hints", color = RailColor
+            s.text) }
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines
+      62  import androidx.compose.material3.SwipeToDismissBox
+      63  import androidx.compose.material3.SwipeToDismissBoxValue
+      64  import androidx.compose.material3.Text
+      65 +import androidx.compose.material3.Switch
+      66 +import androidx.compose.material3.SwitchDefaults
+      67  import androidx.compose.material3.TextButton
+      68  import androidx.compose.material3.darkColorScheme
+      69  import androidx.compose.material3.rememberSwipeToDismissBoxState
+
+● Now the two entry points:
+
+  Read 2 files (ctrl+o to expand)
+
+● Update(desktopApp/src/desktopMain/kotlin/com/todo/desktop/TodoApp.kt)
+  ⎿  Added 1 line
+      39          onMoveItem = viewModel::moveItem,
+      40          onSetRotationChild = viewModel::setRotationChild,
+      41          onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
+      42 +        onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+      43          onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
+      44          onNavigateEditorPath = viewModel::navigateEditorPath,
+      45      )
+
+● Update(androidApp/src/main/kotlin/com/todo/android/MainActivity.kt)
+  ⎿  Added 1 line
+      51          onMoveItem = viewModel::moveItem,
+      52          onSetRotationChild = viewModel::setRotationChild,
+      53          onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
+      54 +        onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+      55          onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
+      56          onNavigateEditorPath = viewModel::navigateEditorPath,
+      57      )
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+● Phase B compiles. Before Phase C (Compose UI work), loading the project skills as CLAUDE.md requires:
+
+  Listed 1 directory (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Implementing C1 — the ocean background refactor with a static variant:
+
+● Write(shared/src/commonMain/kotlin/com/todo/ui/theme/RailOceanBackground.kt)
+  ⎿  Added 83 lines, removed 52 lines
+      14  import androidx.compose.ui.geometry.Offset
+      15  import androidx.compose.ui.graphics.Brush
+      16  import androidx.compose.ui.graphics.Path
+      17 +import androidx.compose.ui.graphics.drawscope.DrawScope
+      18  import androidx.compose.ui.graphics.drawscope.Stroke
+      19  import androidx.compose.ui.graphics.lerp
+      20  import com.todo.model.TaskRarity
+     ...
+      27   * horizontal current lines that tint from blue to purple down the screen. Everything is
+      28   * deliberately slow and low-amplitude — relaxing ambience, not a visible animation competing
+      29   * with the foreground content.
+      30 + *
+      31 + * With [animated] false (performance mode) the same scene is painted once at a fixed
+      32 + * mid-cycle pose: no infinite transition exists, no state is read in the draw phase, so the
+      33 + * canvas only ever redraws on resize.
+      34   */
+      35  @Composable
+      31 -fun RailOceanBackground(modifier: Modifier = Modifier) {
+      36 +fun RailOceanBackground(modifier: Modifier = Modifier, animated: Boolean = true) {
+      37 +    if (animated) {
+      38 +        AnimatedOceanBackground(modifier)
+      39 +    } else {
+      40 +        Canvas(modifier.fillMaxSize()) {
+      41 +            drawOcean(wavePhase = 0f, swellPhase = 0f, glowA = 0.15f, glowB = 0.11f, driftA = 0f, driftB = 0f)
+      42 +        }
+      43 +    }
+      44 +}
+      45 +
+      46 +@Composable
+      47 +private fun AnimatedOceanBackground(modifier: Modifier) {
+      48      val transition = rememberInfiniteTransition(label = "ocean")
+      49
+      50      val wavePhase by transition.animateFloat(
+     ...
+       84          label = "driftB",
+       85      )
+       86
+       87 +    // One path reused across every line and frame; rebuilding ~40 paths per frame was the
+       88 +    // single biggest allocation churn in the app.
+       89 +    val wavePath = Path()
+       90      Canvas(modifier.fillMaxSize()) {
+       72 -        val blue = railRarityColor(TaskRarity.RARE)
+       73 -        val purple = railRarityColor(TaskRarity.EPIC)
+       91 +        drawOcean(wavePhase, swellPhase, glowA, glowB, driftA, driftB, wavePath)
+       92 +    }
+       93 +}
+       94
+       75 -        val centerA = Offset(
+       76 -            size.width * 0.85f + sin(driftA) * size.width * 0.12f,
+       77 -            size.height * 0.06f + cos(driftA * 0.8f) * size.height * 0.06f,
+       78 -        )
+       79 -        val centerB = Offset(
+       80 -            size.width * 0.10f + cos(driftB) * size.width * 0.14f,
+       81 -            size.height * 0.88f + sin(driftB * 0.7f) * size.height * 0.06f,
+       82 -        )
+       95 +private fun DrawScope.drawOcean(
+       96 +    wavePhase: Float,
+       97 +    swellPhase: Float,
+       98 +    glowA: Float,
+       99 +    glowB: Float,
+      100 +    driftA: Float,
+      101 +    driftB: Float,
+      102 +    wavePath: Path = Path(),
+      103 +) {
+      104 +    val blue = railRarityColor(TaskRarity.RARE)
+      105 +    val purple = railRarityColor(TaskRarity.EPIC)
+      106
+       84 -        drawCircle(
+       85 -            brush = Brush.radialGradient(
+       86 -                colors = listOf(blue.copy(alpha = glowA), blue.copy(alpha = 0f)),
+       87 -                center = centerA,
+       88 -                radius = size.width * 0.95f,
+       89 -            ),
+       90 -            radius = size.width * 0.95f,
+      107 +    val centerA = Offset(
+      108 +        size.width * 0.85f + sin(driftA) * size.width * 0.12f,
+      109 +        size.height * 0.06f + cos(driftA * 0.8f) * size.height * 0.06f,
+      110 +    )
+      111 +    val centerB = Offset(
+      112 +        size.width * 0.10f + cos(driftB) * size.width * 0.14f,
+      113 +        size.height * 0.88f + sin(driftB * 0.7f) * size.height * 0.06f,
+      114 +    )
+      115 +
+      116 +    drawCircle(
+      117 +        brush = Brush.radialGradient(
+      118 +            colors = listOf(blue.copy(alpha = glowA), blue.copy(alpha = 0f)),
+      119              center = centerA,
+       92 -        )
+       93 -        drawCircle(
+       94 -            brush = Brush.radialGradient(
+       95 -                colors = listOf(purple.copy(alpha = glowB), purple.copy(alpha = 0f)),
+       96 -                center = centerB,
+       97 -                radius = size.width * 1.2f,
+       98 -            ),
+       99 -            radius = size.width * 1.2f,
+      120 +            radius = size.width * 0.95f,
+      121 +        ),
+      122 +        radius = size.width * 0.95f,
+      123 +        center = centerA,
+      124 +    )
+      125 +    drawCircle(
+      126 +        brush = Brush.radialGradient(
+      127 +            colors = listOf(purple.copy(alpha = glowB), purple.copy(alpha = 0f)),
+      128              center = centerB,
+      101 -        )
+      129 +            radius = size.width * 1.2f,
+      130 +        ),
+      131 +        radius = size.width * 1.2f,
+      132 +        center = centerB,
+      133 +    )
+      134
+      103 -        val lineSpacing = 58f
+      104 -        val amplitude = 12f
+      105 -        val swellAmplitude = 7f
+      106 -        var baseY = -amplitude
+      107 -        var lineIndex = 0
+      108 -        while (baseY < size.height + amplitude) {
+      109 -            val path = Path()
+      110 -            val phase = lineIndex * 0.85f + wavePhase
+      111 -            val bob = swellAmplitude * sin(swellPhase + lineIndex * 0.5f)
+      112 -            var x = 0f
+      113 -            var first = true
+      114 -            while (x <= size.width) {
+      115 -                val y = baseY + bob + amplitude * sin(x / 130f + phase)
+      116 -                if (first) {
+      117 -                    path.moveTo(x, y)
+      118 -                    first = false
+      119 -                } else {
+      120 -                    path.lineTo(x, y)
+      121 -                }
+      122 -                x += 8f
+      135 +    val lineSpacing = 58f
+      136 +    val amplitude = 12f
+      137 +    val swellAmplitude = 7f
+      138 +    var baseY = -amplitude
+      139 +    var lineIndex = 0
+      140 +    while (baseY < size.height + amplitude) {
+      141 +        wavePath.reset()
+      142 +        val phase = lineIndex * 0.85f + wavePhase
+      143 +        val bob = swellAmplitude * sin(swellPhase + lineIndex * 0.5f)
+      144 +        var x = 0f
+      145 +        var first = true
+      146 +        while (x <= size.width) {
+      147 +            val y = baseY + bob + amplitude * sin(x / 130f + phase)
+      148 +            if (first) {
+      149 +                wavePath.moveTo(x, y)
+      150 +                first = false
+      151 +            } else {
+      152 +                wavePath.lineTo(x, y)
+      153              }
+      124 -            val t = (baseY / size.height).coerceIn(0f, 1f)
+      125 -            val tint = lerp(blue, purple, t)
+      126 -            drawPath(path, color = tint.copy(alpha = 0.30f), style = Stroke(width = 1.2f))
+      127 -            baseY += lineSpacing
+      128 -            lineIndex++
+      154 +            x += 8f
+      155          }
+      156 +        val t = (baseY / size.height).coerceIn(0f, 1f)
+      157 +        val tint = lerp(blue, purple, t)
+      158 +        drawPath(wavePath, color = tint.copy(alpha = 0.30f), style = Stroke(width = 1.2f))
+      159 +        baseY += lineSpacing
+      160 +        lineIndex++
+      161      }
+      162  }
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/theme/RailOceanBackground.kt)
+  ⎿  Added 1 line, removed 1 line
+      86
+      87      // One path reused across every line and frame; rebuilding ~40 paths per frame was the
+      88      // single biggest allocation churn in the app.
+      89 -    val wavePath = Path()
+      89 +    val wavePath = remember { Path() }
+      90      Canvas(modifier.fillMaxSize()) {
+      91          drawOcean(wavePhase, swellPhase, glowA, glowB, driftA, driftB, wavePath)
+      92      }
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/theme/RailOceanBackground.kt)
+  ⎿  Added 1 line
+      10  import androidx.compose.foundation.layout.fillMaxSize
+      11  import androidx.compose.runtime.Composable
+      12  import androidx.compose.runtime.getValue
+      13 +import androidx.compose.runtime.remember
+      14  import androidx.compose.ui.Modifier
+      15  import androidx.compose.ui.geometry.Offset
+      16  import androidx.compose.ui.graphics.Brush
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Full picture acquired. Writing the particle system file first:
+
+● Write(shared/src/commonMain/kotlin/com/todo/ui/RailCompletionEffects.kt)  ⎿  Wrote 157 lines to shared/src/commonMain/kotlin/com/todo/ui/RailCompletionEffects.kt
+       1 package com.todo.ui
+       2
+       3 import androidx.compose.foundation.layout.Box
+       4 import androidx.compose.foundation.layout.fillMaxSize
+       5 import androidx.compose.runtime.Composable
+       6 import androidx.compose.runtime.LaunchedEffect
+       7 import androidx.compose.runtime.getValue
+       8 import androidx.compose.runtime.mutableIntStateOf
+       9 import androidx.compose.runtime.mutableLongStateOf
+      10 import androidx.compose.runtime.mutableStateListOf
+     … +147 lines (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/RailCompletionEffects.kt)
+  ⎿  Added 1 line
+      15  import androidx.compose.ui.geometry.Offset
+      16  import androidx.compose.ui.graphics.Color
+      17  import androidx.compose.ui.layout.LayoutCoordinates
+      18 +import androidx.compose.ui.layout.boundsInRoot
+      19  import kotlin.math.PI
+      20  import kotlin.math.cos
+      21  import kotlin.math.sin
+
+● Now wiring TodoScreen — perfMode, background, overlay mount:
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 4 lines, removed 2 lines
+      213      val sans = railSansFamily()
+      214      val serif = railSerifFamily()
+      215      val mono = railMonoFamily()
+      216 +    val perfMode = uiState.settings.performanceMode
+      217 +    val effects = remember { RailEffects() }
+      218
+      219      MaterialTheme(colorScheme = RailDarkScheme) {
+      220          Box(Modifier.fillMaxSize().background(RailColors.bg)) {
+      219 -            RailOceanBackground(Modifier.fillMaxSize())
+      221 +            RailOceanBackground(Modifier.fillMaxSize(), animated = !perfMode)
+      222              Column(Modifier.fillMaxSize()) {
+      223                  if (uiState.mode == ScreenMode.MAIN) {
+      224                      RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackW
+           orld = null, onHomeWorld = null)
+      223 -                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot
+          -(rootId); onToggleMode() }, serif, sans, mono)
+      225 +                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot
+          +(rootId); onToggleMode() }, serif, sans, mono, if (perfMode) null else effects)
+      226                  } else {
+      227                      RailEditorWorldPager(
+      228                          uiState = uiState,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines
+      267                      )
+      268                  }
+      269              }
+      270 +            // In performance mode the overlay (and its frame loop) is never composed at all.
+      271 +            if (!perfMode) CompletionEffectOverlay(effects.completion, Modifier.fillMaxSize())
+      272          }
+      273
+      274          // A deletion or kind change can invalidate the focused root. The view model falls back
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines, removed 2 lines
+      346  }
+      347
+      348  @Composable
+      349 -private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpen
+          -Root: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
+      349 +private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpen
+          +Root: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily, effects: RailEffects?) {
+      350      LazyColumn(Modifier.fillMaxSize()) {
+      351 -        item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono) }
+      351 +        item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono, effects) }
+      352          fun section(key: String, title: String, rootId: String?, rows: List<MainTaskUi>) {
+      353              item(key = "header-$key") {
+      354                  Row(
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line, removed 1 line
+      365              }
+      366              if (rows.isEmpty()) item(key = "empty-$key") { Text("No ${title.lowercase()} tasks", color = RailColors.fain
+           t, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)) }
+      367              items(rows, key = { "$key:${it.item.id}:${it.item.nextDueAt}" }) { row ->
+      368 -                RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono)
+      368 +                RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
+      369              }
+      370          }
+      371          section("shared", "Shared", null, uiState.sharedItems)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 9 lines, removed 1 line
+      384      serif: FontFamily,
+      385      sans: FontFamily,
+      386      mono: FontFamily,
+      387 +    effects: RailEffects?,
+      388  ) {
+      389      var pendingOutcome by remember(row.item.id, row.item.nextDueAt) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
+      390      val actionScope = rememberCoroutineScope()
+      391 +    // Written on every placement, read only at the moment of completion — never stale.
+      392 +    var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+      393 +    val density = LocalDensity.current.density
+      394 +    val rarityColor = railRarityColor(row.rarityToken)
+      395      val dismissState = rememberSwipeToDismissBoxState(
+      396          confirmValueChange = { value ->
+      397              when {
+     ...
+      401                      actionScope.launch {
+      402                          delay(1_000)
+      403                          when (value) {
+      399 -                            SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
+      404 +                            SwipeToDismissBoxValue.StartToEnd -> {
+      405 +                                effects?.launchCompletion(rowCoordinates, rarityColor, density, fallbackWidth = 0f)
+      406 +                                onMarkSuccess(row.item)
+      407 +                            }
+      408                              SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
+      409                              SwipeToDismissBoxValue.Settled -> Unit
+      410                          }
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/RailCompletionEffects.kt)
+  ⎿  Added 6 lines, removed 6 lines
+      146      /** Read only at launch time — plain fields, no recomposition involved. */
+      147      var ringCenter: Offset? = null
+      148
+      149 -    fun launchCompletion(rowCoordinates: LayoutCoordinates?, color: Color, density: Float, fallbackWidth: Float) {
+      150 -        val start = rowCoordinates?.takeIf { it.isAttached }?.let { coords ->
+      151 -            val bounds = coords.boundsInRoot()
+      152 -            Offset(bounds.left + bounds.width * 0.12f, bounds.center.y)
+      153 -        } ?: return
+      149 +    fun launchCompletion(rowCoordinates: LayoutCoordinates?, color: Color, density: Float) {
+      150 +        val coords = rowCoordinates?.takeIf { it.isAttached } ?: return
+      151 +        val bounds = coords.boundsInRoot()
+      152 +        val start = Offset(bounds.left + bounds.width * 0.12f, bounds.center.y)
+      153          // Ring scrolled away (or not yet placed): send the sparks off the top edge instead.
+      155 -        val end = ringCenter ?: Offset(fallbackWidth / 2f, -40f * density)
+      154 +        val rootWidth = coords.findRootCoordinates().size.width.toFloat()
+      155 +        val end = ringCenter ?: Offset(rootWidth / 2f, -40f * density)
+      156          completion.launch(start, end, color, density)
+      157      }
+      158  }
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/RailCompletionEffects.kt)
+  ⎿  Added 1 line
+      16  import androidx.compose.ui.graphics.Color
+      17  import androidx.compose.ui.layout.LayoutCoordinates
+      18  import androidx.compose.ui.layout.boundsInRoot
+      19 +import androidx.compose.ui.layout.findRootCoordinates
+      20  import kotlin.math.PI
+      21  import kotlin.math.cos
+      22  import kotlin.math.sin
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line, removed 1 line
+      402                          delay(1_000)
+      403                          when (value) {
+      404                              SwipeToDismissBoxValue.StartToEnd -> {
+      405 -                                effects?.launchCompletion(rowCoordinates, rarityColor, density, fallbackWidth = 0f)
+      405 +                                effects?.launchCompletion(rowCoordinates, rarityColor, density)
+      406                                  onMarkSuccess(row.item)
+      407                              }
+      408                              SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line, removed 1 line
+      440              }
+      441          },
+      442      ) {
+      443 -        Box(Modifier.elementScrim()) { RailMainRow(row, serif, sans, mono) }
+      443 +        Box(Modifier.onGloballyPositioned { rowCoordinates = it }.elementScrim()) { RailMainRow(row, serif, sans, mono)
+          +}
+      444      }
+      445  }
+      446
+
+● Now the rank ring (C5) — animated sweep, arrival pulse, ring anchor:
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 22 lines, removed 3 lines
+      664   * low-frequency top zone while the task list keeps the bottom, thumb-reachable.
+      665   */
+      666  @Composable
+      667 -private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily) {
+      667 +private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily, effects: RailEffects?) {
+      668      val rankLabel = rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+      669 +    val targetProgress = rankProgress.progress.coerceIn(0f, 1f)
+      670 +    // effects == null means performance mode: draw the raw value, no animations at all.
+      671 +    val animatedSweep by animateFloatAsState(targetProgress, tween(800, easing = FastOutSlowInEasing), label = "rankSwee
+          +p")
+      672 +    val sweep = if (effects == null) targetProgress else animatedSweep
+      673 +    val pulse = remember { Animatable(1f) }
+      674 +    if (effects != null) {
+      675 +        LaunchedEffect(effects.completion.arrivalTick) {
+      676 +            if (effects.completion.arrivalTick > 0) {
+      677 +                pulse.animateTo(1.035f, tween(120, easing = FastOutSlowInEasing))
+      678 +                pulse.animateTo(1f, spring(stiffness = Spring.StiffnessLow))
+      679 +            }
+      680 +        }
+      681 +    }
+      682      Column(
+      683          Modifier.fillMaxWidth().elementScrim().padding(top = 6.dp, bottom = 18.dp),
+      684          horizontalAlignment = Alignment.CenterHorizontally,
+      685      ) {
+      673 -        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+      686 +        Box(
+      687 +            Modifier
+      688 +                .size(148.dp)
+      689 +                .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
+      690 +                .onGloballyPositioned { coords -> effects?.ringCenter = coords.boundsInRoot().center },
+      691 +            contentAlignment = Alignment.Center,
+      692 +        ) {
+      693              Canvas(Modifier.size(148.dp)) {
+      694                  val stroke = 10.dp.toPx()
+      695                  val diameter = size.minDimension - stroke
+     ...
+      707                  drawArc(
+      708                      color = railRarityColor(TaskRarity.RARE),
+      709                      startAngle = -90f,
+      691 -                    sweepAngle = 360f * rankProgress.progress.coerceIn(0f, 1f),
+      710 +                    sweepAngle = 360f * sweep,
+      711                      useCenter = false,
+      712                      topLeft = topLeft,
+      713                      size = arcSize,
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 4 lines
+       3  import androidx.compose.animation.animateColorAsState
+       4  import androidx.compose.animation.core.Animatable
+       5  import androidx.compose.animation.core.FastOutSlowInEasing
+       6 +import androidx.compose.animation.core.LinearOutSlowInEasing
+       7 +import androidx.compose.animation.core.Spring
+       8 +import androidx.compose.animation.core.animateFloatAsState
+       9 +import androidx.compose.animation.core.spring
+      10  import androidx.compose.animation.core.tween
+      11  import androidx.compose.foundation.Canvas
+      12  import androidx.compose.foundation.background
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 4 lines
+      73  import androidx.compose.material3.rememberSwipeToDismissBoxState
+      74  import androidx.compose.ui.graphics.Color
+      75  import androidx.compose.ui.graphics.graphicsLayer
+      76 +import androidx.compose.ui.layout.LayoutCoordinates
+      77 +import androidx.compose.ui.layout.boundsInRoot
+      78 +import androidx.compose.ui.layout.onGloballyPositioned
+      79 +import androidx.compose.ui.platform.LocalDensity
+      80  import androidx.compose.ui.graphics.lerp
+      81  import androidx.compose.ui.graphics.vector.ImageVector
+      82  import androidx.compose.runtime.Composable
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)  ⎿  Added 4 lines, removed 2 lines
+      984  ) {
+      985      val laneStep = 34.dp
+      986      val baseLaneOffset = 25.dp
+      987 -    val activeEdges = remember(uiState.editorItems, uiState.currentTaskPathIds) {
+      987 +    val perfMode = uiState.settings.performanceMode
+      988 +    // Performance mode: connector geometry is never computed, not merely hidden.
+      989 +    val activeEdges = if (perfMode) emptySet() else remember(uiState.editorItems, uiState.currentTaskPathIds) {
+      990          activeEdgeChildIds(uiState.editorItems, uiState.currentTaskPathIds)
+      991      }
+      990 -    val connectorMap = remember(uiState.editorItems, activeEdges) {
+      992 +    val connectorMap = if (perfMode) emptyMap() else remember(uiState.editorItems, activeEdges) {
+      993          buildConnectorMap(uiState.editorItems, activeEdges)
+      994      }
+      995      val listState = rememberLazyListState()
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line, removed 1 line
+      1026              val isFocusedRoot = uiState.focusedEditorRootId == row.item.id
+      1027              val rowSegments = connectorMap[index].orEmpty()
+      1028              val elbowActive = row.item.id in activeEdges
+      1029 -            val connectorModifier = Modifier.drawBehind {
+      1029 +            val connectorModifier = if (perfMode) Modifier else Modifier.drawBehind {
+      1030                  // Inactive structural lines sit quietly in the background; the active path to the
+      1031                  // current task is drawn brighter and thicker so it clearly stands out.
+      1032                  val idleStroke = 1.5.dp.toPx()
+
+● Now the row's animateItem + animated completed-dim, and the chevron rotation:
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 10 lines, removed 1 line
+      1063                      drawLine(color, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), width)
+      1064                  }
+      1065              }
+      1066 +            // Expanding a folder inserts/removes rows in the data; animateItem fades new rows
+      1067 +            // in and slides surviving rows to their new slots instead of jumping.
+      1068 +            val itemModifier = if (perfMode) Modifier else Modifier.animateItem(
+      1069 +                fadeInSpec = tween(180, easing = LinearOutSlowInEasing),
+      1070 +                placementSpec = tween(220, easing = FastOutSlowInEasing),
+      1071 +                fadeOutSpec = tween(120),
+      1072 +            )
+      1073 +            val completedAlphaTarget = if (row.isCompleted) 0.55f else 1f
+      1074 +            val completedAlpha = if (perfMode) completedAlphaTarget else animateFloatAsState(completedAlphaTarget, twee
+           +n(250), label = "rowDim").value
+      1075              Row(
+      1076                  verticalAlignment = Alignment.CenterVertically,
+      1068 -                modifier = Modifier.fillMaxWidth().elementScrim().alpha(if (row.isCompleted) 0.55f else 1f).padding(top
+           - = 12.dp, bottom = 12.dp),
+      1077 +                modifier = itemModifier.fillMaxWidth().elementScrim().alpha(completedAlpha).padding(top = 12.dp, bottom
+           + = 12.dp),
+      1078              ) {
+      1079                  Row(
+      1080                      verticalAlignment = Alignment.CenterVertically,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 8 lines, removed 1 line
+      1194                                  fontSize = 10.sp,
+      1195                              )
+      1196                          }
+      1197 -                        if (row.canExpand) Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize
+           - = 13.sp)
+      1197 +                        if (row.canExpand) {
+      1198 +                            if (perfMode) {
+      1199 +                                Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = 13.sp)
+      1200 +                            } else {
+      1201 +                                val chevronRotation by animateFloatAsState(if (row.item.isExpanded) -90f else 0f, tween
+           +(180), label = "chevron")
+      1202 +                                Text("▸", color = RailColors.dim, fontSize = 13.sp, modifier = Modifier.graphicsLayer {
+           + rotationZ = chevronRotation })
+      1203 +                            }
+      1204 +                        }
+      1205                      }
+      1206                  }
+      1207                  Row(
+
+  Ran 1 shell command (ctrl+o to expand)
+
+❯ Also just a random issue I noticed while using the app is when you click on something on the side of the tree, it will scroll you all
+  the way down to the bottom which is stupid and annoying and I'm not sure if this is also a performance issue and it's updating
+  everything that's why it scrolling all the way to the bottom but it needs to be fixed if you haven't fixed it already continue.
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 4 lines, removed 1 line
+       993          buildConnectorMap(uiState.editorItems, activeEdges)
+       994      }
+       995      val listState = rememberLazyListState()
+       996 -    LaunchedEffect(uiState.focusedEditorRootId, uiState.editorItems.size) {
+       996 +    // Snap to the bottom anchor only when entering a world (or when the list first loads) —
+       997 +    // NOT on every size change, otherwise expanding/collapsing a folder yanks the view to the
+       998 +    // bottom of the tree.
+       999 +    LaunchedEffect(uiState.focusedEditorRootId, uiState.editorItems.isNotEmpty()) {
+      1000          if (uiState.editorItems.isNotEmpty()) listState.scrollToItem(uiState.editorItems.lastIndex)
+      1001      }
+      1002
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Phase C complete (verification deferred to Phase E per your instruction). Starting Phase D — undo/redo.
+
+● Write(shared/src/commonMain/kotlin/com/todo/viewmodel/UndoManager.kt)
+  ⎿  Wrote 65 lines to shared/src/commonMain/kotlin/com/todo/viewmodel/UndoManager.kt
+       1 package com.todo.viewmodel
+       2
+       3 import com.todo.model.RankingProfile
+       4 import com.todo.model.TodoItem
+       5 import kotlinx.coroutines.flow.MutableStateFlow
+       6 import kotlinx.coroutines.flow.StateFlow
+       7
+       8 /**
+       9  * A full post-recompute snapshot of the persisted state (including soft-deleted rows) taken
+      10  * just before an undoable user action. Undo/redo diff a snapshot against current state and
+     … +55 lines (ctrl+o to expand)
+
+● Now wiring undo into the ViewModel:
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 4 lines, removed 2 lines
+      254          if (title.isBlank() || icon?.isBlank() == true) return
+      255          val now = Clock.System.now().toEpochMilliseconds()
+      256          viewModelScope.launch {
+      257 +            mutationMutex.withLock {
+      258 +            recordingUndo("add task") {
+      259              val current = TaskTree.ensureRoots(repo.getAllItems(), now)
+      258 -            val parent = current.firstOrNull { it.id == parentId } ?: return@launch
+      259 -            if (parent.kind == NodeKind.TASK) return@launch
+      260 +            val parent = current.firstOrNull { it.id == parentId } ?: return@recordingUndo
+      261 +            if (parent.kind == NodeKind.TASK) return@recordingUndo
+      262              val resolvedIcon = icon ?: parent.icon
+      263              val resolvedTime = explicitScheduledTimeMinutes ?: parent.effectiveScheduledTimeMinutes
+      264              val resolvedDay = explicitScheduledDay ?: parent.effectiveScheduledDay
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 9 lines, removed 1 line
+      293                      sortPosition = nextPosition,
+      294                  )
+      295              )
+      296 -            if (parentId in ROOT_IDS_IN_EDITOR_ORDER) toggleExpanded(parentId, true)
+      296 +            // Inline (not via toggleExpanded's own coroutine) so the expansion lands inside
+      297 +            // this undo step's snapshot window instead of racing it.
+      298 +            if (parentId in ROOT_IDS_IN_EDITOR_ORDER) {
+      299 +                repo.getById(parentId)?.takeIf { !it.isExpanded }?.let {
+      300 +                    repo.upsert(it.copy(isExpanded = true, updatedAt = now))
+      301 +                }
+      302 +            }
+      303 +            }
+      304 +            }
+      305          }
+      306      }
+      307
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 3 lines, removed 1 line
+      309          if (title.isBlank() || icon.isBlank()) return
+      310          val now = Clock.System.now().toEpochMilliseconds()
+      311          viewModelScope.launch {
+      312 +            mutationMutex.withLock {
+      313 +            recordingUndo("edit task") {
+      314              val current = TaskTree.ensureRoots(repo.getAllItems(), now)
+      315              val hasChildren = current.any { it.parentId == item.id && !it.deleted }
+      314 -            if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && kind == NodeKind.TASK && hasChildren && !deleteChildren) return@
+          -launch
+      316 +            if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && kind == NodeKind.TASK && hasChildren && !deleteChildren) return@
+          +recordingUndo
+      317              if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && kind == NodeKind.TASK && hasChildren) {
+      318                  current.filter { it.id in TaskTree.subtreeIds(current, item.id) && it.id != item.id }
+      319                      .forEach { repo.upsert(it.copy(deleted = true, updatedAt = now)) }
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      330                      updatedAt = now,
+      331                  )
+      332              )
+      333 +            }
+      334 +            }
+      335          }
+      336      }
+      337
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 8 lines, removed 6 lines
+      345      fun setRotationChild(rotatorId: String, childId: String) {
+      346          viewModelScope.launch {
+      347              mutationMutex.withLock {
+      348 -                val now = Clock.System.now().toEpochMilliseconds()
+      349 -                val items = repo.getAllItems()
+      350 -                val tree = TaskTree.resolve(items)
+      351 -                val rotator = tree.byId[rotatorId] ?: return@withLock
+      352 -                if (rotator.kind != NodeKind.ROTATING_FOLDER || tree.children(rotatorId).none { it.id == childId }) retu
+          -rn@withLock
+      353 -                repo.upsert(rotator.copy(rotationCurrentChildId = childId, rotationCycleStartedAt = now, rotationAvailab
+          -leAt = null, updatedAt = now))
+      348 +                recordingUndo("select rotation") {
+      349 +                    val now = Clock.System.now().toEpochMilliseconds()
+      350 +                    val items = repo.getAllItems()
+      351 +                    val tree = TaskTree.resolve(items)
+      352 +                    val rotator = tree.byId[rotatorId] ?: return@recordingUndo
+      353 +                    if (rotator.kind != NodeKind.ROTATING_FOLDER || tree.children(rotatorId).none { it.id == childId })
+          +return@recordingUndo
+      354 +                    repo.upsert(rotator.copy(rotationCurrentChildId = childId, rotationCycleStartedAt = now, rotationAva
+          +ilableAt = null, updatedAt = now))
+      355 +                }
+      356              }
+      357          }
+      358      }
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 5 lines, removed 4 lines
+      361          if (delta == 0) return
+      362          viewModelScope.launch {
+      363              mutationMutex.withLock {
+      364 +                recordingUndo("reorder rotation") {
+      365                  val now = Clock.System.now().toEpochMilliseconds()
+      366                  val tree = TaskTree.resolve(repo.getAllItems())
+      366 -                val item = tree.byId[itemId] ?: return@withLock
+      367 -                val parent = item.parentId?.let(tree.byId::get) ?: return@withLock
+      368 -                if (parent.kind != NodeKind.ROTATING_FOLDER) return@withLock
+      367 +                val item = tree.byId[itemId] ?: return@recordingUndo
+      368 +                val parent = item.parentId?.let(tree.byId::get) ?: return@recordingUndo
+      369 +                if (parent.kind != NodeKind.ROTATING_FOLDER) return@recordingUndo
+      370                  val siblings = tree.rotationChildren(parent)
+      371                  val from = siblings.indexOfFirst { it.id == itemId }
+      372                  val to = (from + if (delta < 0) -1 else 1).coerceIn(0, siblings.lastIndex)
+      372 -                if (from < 0 || from == to) return@withLock
+      373 +                if (from < 0 || from == to) return@recordingUndo
+      374                  // Normalize positions while swapping so legacy null positions become stable.
+      375                  val reordered = siblings.mapIndexed { index, sibling ->
+      376                      val position = when (index) { from -> to.toLong(); to -> from.toLong(); else -> index.toLong() }
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 1 line
+      378                  }
+      379                  val reorderedById = reordered.associateBy { it.id }
+      380                  repo.replaceAll(tree.activeItems.map { reorderedById[it.id] ?: it })
+      381 +                }
+      382              }
+      383          }
+      384      }
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 11 lines, removed 9 lines
+      393          viewModelScope.launch {
+      394              try {
+      395                  mutationMutex.withLock {
+      396 -                    val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
+      397 -                    val current = currentItems.firstOrNull { it.id == item.id } ?: return@withLock
+      398 -                    // Reject a stale gesture/message for an occurrence that already advanced.
+      399 -                    if (current.nextDueAt != item.nextDueAt || current.lastOutcomeAt != item.lastOutcomeAt) return@withL
+          -ock
+      400 -                    val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
+      401 -                    val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings
+          -.value.rankTargetMmr).copy(updatedAt = now)
+      402 -                    repo.setProfile(updatedProfile)
+      403 -                    profile.value = updatedProfile
+      404 -                    repo.replaceAll(TaskTree.recompute(TaskTree.resolveLeafOutcome(currentItems, current.id, now), now))
+      396 +                    recordingUndo(if (outcomeType == RankingSystem.OutcomeType.SUCCESS) "complete task" else "skip task"
+          +) {
+      397 +                        val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
+      398 +                        val current = currentItems.firstOrNull { it.id == item.id } ?: return@recordingUndo
+      399 +                        // Reject a stale gesture/message for an occurrence that already advanced.
+      400 +                        if (current.nextDueAt != item.nextDueAt || current.lastOutcomeAt != item.lastOutcomeAt) return@r
+          +ecordingUndo
+      401 +                        val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
+      402 +                        val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, sett
+          +ings.value.rankTargetMmr).copy(updatedAt = now)
+      403 +                        repo.setProfile(updatedProfile)
+      404 +                        profile.value = updatedProfile
+      405 +                        repo.replaceAll(TaskTree.recompute(TaskTree.resolveLeafOutcome(currentItems, current.id, now), n
+          +ow))
+      406 +                    }
+      407                  }
+      408              } finally {
+      409                  synchronized(advancingItemIds) { advancingItemIds.remove(item.id) }
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      414      fun deleteItem(id: String) {
+      415          if (id in ROOT_IDS_IN_EDITOR_ORDER) return
+      416          viewModelScope.launch {
+      417 +            mutationMutex.withLock {
+      418 +            recordingUndo("delete task") {
+      419              val now = Clock.System.now().toEpochMilliseconds()
+      420              val tree = TaskTree.resolve(repo.getAllItems())
+      421              val removed = tree.byId[id]
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      431              if (parent?.kind == NodeKind.ROTATING_FOLDER && parent.rotationCurrentChildId == id) {
+      432                  repo.upsert(parent.copy(rotationCurrentChildId = successor?.id, rotationCycleStartedAt = now, updatedAt
+           = now))
+      433              }
+      434 +            }
+      435 +            }
+      436          }
+      437      }
+      438
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 56 lines
+      108      private val editorPathError = MutableStateFlow<String?>(null)
+      109      private val mutationMutex = Mutex()
+      110      private val advancingItemIds = mutableSetOf<String>()
+      111 +    private val undoManager = UndoManager()
+      112
+      113 +    /**
+      114 +     * Captures a pre-mutation snapshot and records it only if [block] actually changed
+      115 +     * something. Must be called while holding [mutationMutex] so snapshot + mutation are
+      116 +     * atomic against the minute tick and sync. Automatic mutations (timeouts, sync pulls,
+      117 +     * expansion toggles) deliberately do NOT record — failure must stay costly, and view
+      118 +     * state is noise.
+      119 +     */
+      120 +    private suspend fun recordingUndo(label: String, block: suspend () -> Unit) {
+      121 +        val before = UndoSnapshot(label, repo.getAllItems(), repo.getProfile())
+      122 +        block()
+      123 +        if (repo.getAllItems() != before.items || repo.getProfile() != before.profile) {
+      124 +            undoManager.record(before)
+      125 +        }
+      126 +    }
+      127 +
+      128 +    fun undo() = applyHistorySnapshot { current -> undoManager.popUndo(current) }
+      129 +
+      130 +    fun redo() = applyHistorySnapshot { current -> undoManager.popRedo(current) }
+      131 +
+      132 +    private fun applyHistorySnapshot(pop: (UndoSnapshot) -> UndoSnapshot?) {
+      133 +        viewModelScope.launch {
+      134 +            mutationMutex.withLock {
+      135 +                val now = Clock.System.now().toEpochMilliseconds()
+      136 +                val currentItems = repo.getAllItems()
+      137 +                val currentProfile = repo.getProfile()
+      138 +                val snapshot = pop(UndoSnapshot("state", currentItems, currentProfile)) ?: return@withLock
+      139 +                val currentById = currentItems.associateBy { it.id }
+      140 +                val snapshotIds = snapshot.items.mapTo(HashSet()) { it.id }
+      141 +                val restored = buildList {
+      142 +                    // Rows whose content drifted from the snapshot get the snapshot content
+      143 +                    // back — with a fresh updatedAt (so last-write-wins propagates the undo to
+      144 +                    // other devices) and syncedAt = null (so it is pushed). Rows the snapshot
+      145 +                    // agrees with — including unrelated remote changes — are never written.
+      146 +                    snapshot.items.forEach { old ->
+      147 +                        val current = currentById[old.id]
+      148 +                        if (current == null || !old.contentEquals(current)) add(old.copy(updatedAt = now, syncedAt = nul
+          +l))
+      149 +                    }
+      150 +                    // Rows created after the snapshot: soft-delete so the tombstone propagates.
+      151 +                    currentItems.forEach { current ->
+      152 +                        if (current.id !in snapshotIds && !current.deleted) add(current.copy(deleted = true, updatedAt =
+          + now, syncedAt = null))
+      153 +                    }
+      154 +                }
+      155 +                if (restored.isNotEmpty()) {
+      156 +                    val restoredIds = restored.mapTo(HashSet()) { it.id }
+      157 +                    repo.replaceAll(TaskTree.recompute(currentItems.filterNot { it.id in restoredIds } + restored, now))
+      158 +                }
+      159 +                if (snapshot.profile.rank != currentProfile.rank || snapshot.profile.rankMmr != currentProfile.rankMmr)
+          +{
+      160 +                    val restoredProfile = snapshot.profile.copy(updatedAt = now)
+      161 +                    repo.setProfile(restoredProfile)
+      162 +                    profile.value = restoredProfile
+      163 +                }
+      164 +            }
+      165 +        }
+      166 +    }
+      167 +
+      168      private val uiInputs = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
+      169          UiInputs(items, mode, profile, settings)
+      170      }
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      87      val focusedEditorRootId: String? = null,
+      88      val editorLocationPath: String = "./",
+      89      val editorPathError: String? = null,
+      90 +    val canUndo: Boolean = false,
+      91 +    val canRedo: Boolean = false,
+      92  )
+      93
+      94  private data class UiInputs(
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 3 lines, removed 1 line
+      171          UiInputs(items, mode, profile, settings)
+      172      }
+      173
+      174 -    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId, editorPathError) { input, now, reque
+          -stedFocusedRootId, pathError ->
+      174 +    private val undoAvailability = combine(undoManager.canUndo, undoManager.canRedo) { u, r -> u to r }
+      175 +
+      176 +    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId, editorPathError, undoAvailability) {
+          + input, now, requestedFocusedRootId, pathError, undoFlags ->
+      177          val (items, mode, profile, settings) = input
+      178          val tree = TaskTree.resolve(items)
+      179          val points = RankingSystem.basePointsByTask(tree, now)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 2 lines
+      263              focusedEditorRootId = validFocusedRootId,
+      264              editorLocationPath = TaskTree.editorLocationPath(items, validFocusedRootId),
+      265              editorPathError = pathError,
+      266 +            canUndo = undoFlags.first,
+      267 +            canRedo = undoFlags.second,
+      268          )
+      269      }.catch { emit(UiState(error = it.message)) }
+      270          // The projection above is pure but heavy; keep it off the main thread.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Now the UI bar. Checking the Tabler icon import style:
+
+  Searched for 1 pattern, ran 3 shell commands (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines
+      212      onSetRotationChild: (String, String) -> Unit,
+      213      onUpdateRankTargetMmr: (Int) -> Unit,
+      214      onUpdatePerformanceMode: (Boolean) -> Unit,
+      215 +    onUndo: () -> Unit,
+      216 +    onRedo: () -> Unit,
+      217      onSetFocusedEditorRoot: (String?) -> Unit,
+      218      onNavigateEditorPath: (String) -> Unit,
+      219      openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line
+      230          Box(Modifier.fillMaxSize().background(RailColors.bg)) {
+      231              RailOceanBackground(Modifier.fillMaxSize(), animated = !perfMode)
+      232              Column(Modifier.fillMaxSize()) {
+      233 +                Column(Modifier.weight(1f)) {
+      234                  if (uiState.mode == ScreenMode.MAIN) {
+      235                      RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackW
+           orld = null, onHomeWorld = null)
+      236                      RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot
+           (rootId); onToggleMode() }, serif, sans, mono, if (perfMode) null else effects)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines
+      277                          onMoveItem = onMoveItem,
+      278                      )
+      279                  }
+      280 +                }
+      281 +                RailUndoBar(uiState.canUndo, uiState.canRedo, onUndo, onRedo)
+      282              }
+      283              // In performance mode the overlay (and its frame loop) is never composed at all.
+      284              if (!perfMode) CompletionEffectOverlay(effects.completion, Modifier.fillMaxSize())
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 20 lines
+      457      }
+      458  }
+      459
+      460 +/**
+      461 + * Undo/redo live in a slim bar at the very bottom edge, right-aligned — prime thumb territory
+      462 + * per the reachability rule, since mis-taps are frequent and undo must be instantly at hand.
+      463 + */
+      464  @Composable
+      465 +private fun RailUndoBar(canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit) {
+      466 +    Row(
+      467 +        Modifier.fillMaxWidth().elementScrim().padding(end = 12.dp),
+      468 +        horizontalArrangement = Arrangement.End,
+      469 +        verticalAlignment = Alignment.CenterVertically,
+      470 +    ) {
+      471 +        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(44.dp)) {
+      472 +            Icon(Tabler.Outline.ArrowBackUp, "Undo", tint = if (canUndo) RailColors.text else RailColors.faint, modifier
+          + = Modifier.size(20.dp))
+      473 +        }
+      474 +        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(44.dp)) {
+      475 +            Icon(Tabler.Outline.ArrowForwardUp, "Redo", tint = if (canRedo) RailColors.text else RailColors.faint, modif
+          +ier = Modifier.size(20.dp))
+      476 +        }
+      477 +    }
+      478 +}
+      479 +
+      480 +@Composable
+      481  private fun RailTopBar(
+      482      uiState: UiState,
+      483      onSync: () -> Unit,
+
+● Update(desktopApp/src/desktopMain/kotlin/com/todo/desktop/TodoApp.kt)
+  ⎿  Added 2 lines
+      40          onSetRotationChild = viewModel::setRotationChild,
+      41          onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
+      42          onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+      43 +        onUndo = viewModel::undo,
+      44 +        onRedo = viewModel::redo,
+      45          onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
+      46          onNavigateEditorPath = viewModel::navigateEditorPath,
+      47      )
+
+● Update(androidApp/src/main/kotlin/com/todo/android/MainActivity.kt)
+  ⎿  Added 2 lines
+      52          onSetRotationChild = viewModel::setRotationChild,
+      53          onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
+      54          onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+      55 +        onUndo = viewModel::undo,
+      56 +        onRedo = viewModel::redo,
+      57          onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
+      58          onNavigateEditorPath = viewModel::navigateEditorPath,
+      59      )
+
+● Now desktopTui parity — checking current key bindings:
+
+  Read 1 file, listed 1 directory (ctrl+o to expand)
+● Update(desktopTui/src/main/kotlin/com/todo/tui/onTodoKeyEvent.kt)
+  ⎿  Added 2 lines
+      31  private val moveUp = KeyEvent("[")
+      32  private val moveDown = KeyEvent("]")
+      33  private val p = KeyEvent("p")
+      34 +private val u = KeyEvent("u")
+      35 +private val r = KeyEvent("r")
+      36  private val one = KeyEvent("1")
+      37  private val two = KeyEvent("2")
+      38  private val three = KeyEvent("3")
+
+● Update(desktopTui/src/main/kotlin/com/todo/tui/onTodoKeyEvent.kt)
+  ⎿  Added 2 lines
+      64      onStartPathInput: () -> Unit,
+      65      onSubmitPath: (String) -> Unit,
+      66      onFocusRoot: (String) -> Unit,
+      67 +    onUndo: () -> Unit,
+      68 +    onRedo: () -> Unit,
+      69  ): Modifier = onKeyEvent { event ->
+      70      when (mode) {
+      71          is InputMode.Browsing -> when (event) {
+
+● Update(desktopTui/src/main/kotlin/com/todo/tui/onTodoKeyEvent.kt)
+  ⎿  Added 2 lines
+      91              one -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(com.todo.model.MONTH_ROOT_ID) else return@onKeyEvent
+          false
+      92              two -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(com.todo.model.WEEK_ROOT_ID) else return@onKeyEvent f
+          alse
+      93              three -> if (screenMode == ScreenMode.EDITOR) onFocusRoot(DAY_ROOT_ID) else return@onKeyEvent false
+      94 +            u -> onUndo()
+      95 +            r -> onRedo()
+      96              q -> exitProcess(0)
+      97              else -> return@onKeyEvent false
+      98          }
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Update(desktopTui/src/main/kotlin/com/todo/tui/TodoTuiApp.kt)
+  ⎿  Added 2 lines
+      236                  selectedItemId = rootId
+      237                  viewModel.setFocusedEditorRoot(rootId)
+      238              },
+      239 +            onUndo = viewModel::undo,
+      240 +            onRedo = viewModel::redo,
+      241          ),
+      242      ) {
+      243          Text("Todo TUI", textStyle = TextStyle.Bold, color = HeaderColor)
+
+● Update(desktopTui/src/main/kotlin/com/todo/tui/TodoTuiApp.kt)
+  ⎿  Added 2 lines, removed 2 lines
+      355                  textStyle = TextStyle.Italic,
+      356              )
+      357              InputMode.Browsing -> Text(
+      358 -                if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync
+          - q quit"
+      359 -                else "↑/k ↓/j select  Enter open folder/edit task  Esc up  Home root  p path  1 month 2 week 3 day  a ad
+          -d child  x expand  m switch  q quit",
+      358 +                if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  u undo  r redo  g s
+          +ettings  s sync  q quit"
+      359 +                else "↑/k ↓/j select  Enter open folder/edit task  Esc up  Home root  p path  1 month 2 week 3 day  a ad
+          +d child  x expand  u undo  r redo  m switch  q quit",
+      360                  color = HelpColor,
+      361                  textStyle = TextStyle.Italic,
+      362              )
+
+  Searched for 1 pattern, ran 2 shell commands (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/UndoManager.kt)
+  ⎿  Added 37 lines
+       63   */
+       64  fun TodoItem.contentEquals(other: TodoItem): Boolean =
+       65      copy(updatedAt = 0L, syncedAt = null) == other.copy(updatedAt = 0L, syncedAt = null)
+       66 +
+       67 +/**
+       68 + * Writes [snapshot] back over the current state, touching only rows whose content actually
+       69 + * drifted. Restored rows get `updatedAt = now` (so last-write-wins carries the undo to other
+       70 + * devices — a stale pre-undo row can never win a later pull) and `syncedAt = null` (so they
+       71 + * are pushed). Rows the snapshot agrees with — including unrelated remote changes that landed
+       72 + * in between — are never written. Rows created after the snapshot are soft-deleted so the
+       73 + * tombstone propagates. If a pull changed the same row after the snapshot, the explicit local
+       74 + * undo wins; that is the app's normal LWW conflict model.
+       75 + *
+       76 + * Returns the restored profile if rank/MMR changed, so the caller can update its state flow.
+       77 + */
+       78 +suspend fun restoreSnapshot(repo: com.todo.repository.TodoStore, snapshot: UndoSnapshot, now: Long): RankingProfile? {
+       79 +    val currentItems = repo.getAllItems()
+       80 +    val currentProfile = repo.getProfile()
+       81 +    val currentById = currentItems.associateBy { it.id }
+       82 +    val snapshotIds = snapshot.items.mapTo(HashSet()) { it.id }
+       83 +    val restored = buildList {
+       84 +        snapshot.items.forEach { old ->
+       85 +            val current = currentById[old.id]
+       86 +            if (current == null || !old.contentEquals(current)) add(old.copy(updatedAt = now, syncedAt = null))
+       87 +        }
+       88 +        currentItems.forEach { current ->
+       89 +            if (current.id !in snapshotIds && !current.deleted) add(current.copy(deleted = true, updatedAt = now, synced
+          +At = null))
+       90 +        }
+       91 +    }
+       92 +    if (restored.isNotEmpty()) {
+       93 +        val restoredIds = restored.mapTo(HashSet()) { it.id }
+       94 +        repo.replaceAll(com.todo.model.TaskTree.recompute(currentItems.filterNot { it.id in restoredIds } + restored, no
+          +w))
+       95 +    }
+       96 +    if (snapshot.profile.rank != currentProfile.rank || snapshot.profile.rankMmr != currentProfile.rankMmr) {
+       97 +        val restoredProfile = snapshot.profile.copy(updatedAt = now)
+       98 +        repo.setProfile(restoredProfile)
+       99 +        return restoredProfile
+      100 +    }
+      101 +    return null
+      102 +}
+
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 3 lines, removed 28 lines
+      135          viewModelScope.launch {
+      136              mutationMutex.withLock {
+      137                  val now = Clock.System.now().toEpochMilliseconds()
+      138 -                val currentItems = repo.getAllItems()
+      139 -                val currentProfile = repo.getProfile()
+      140 -                val snapshot = pop(UndoSnapshot("state", currentItems, currentProfile)) ?: return@withLock
+      141 -                val currentById = currentItems.associateBy { it.id }
+      142 -                val snapshotIds = snapshot.items.mapTo(HashSet()) { it.id }
+      143 -                val restored = buildList {
+      144 -                    // Rows whose content drifted from the snapshot get the snapshot content
+      145 -                    // back — with a fresh updatedAt (so last-write-wins propagates the undo to
+      146 -                    // other devices) and syncedAt = null (so it is pushed). Rows the snapshot
+      147 -                    // agrees with — including unrelated remote changes — are never written.
+      148 -                    snapshot.items.forEach { old ->
+      149 -                        val current = currentById[old.id]
+      150 -                        if (current == null || !old.contentEquals(current)) add(old.copy(updatedAt = now, syncedAt = nul
+          -l))
+      151 -                    }
+      152 -                    // Rows created after the snapshot: soft-delete so the tombstone propagates.
+      153 -                    currentItems.forEach { current ->
+      154 -                        if (current.id !in snapshotIds && !current.deleted) add(current.copy(deleted = true, updatedAt =
+          - now, syncedAt = null))
+      155 -                    }
+      156 -                }
+      157 -                if (restored.isNotEmpty()) {
+      158 -                    val restoredIds = restored.mapTo(HashSet()) { it.id }
+      159 -                    repo.replaceAll(TaskTree.recompute(currentItems.filterNot { it.id in restoredIds } + restored, now))
+      160 -                }
+      161 -                if (snapshot.profile.rank != currentProfile.rank || snapshot.profile.rankMmr != currentProfile.rankMmr)
+          -{
+      162 -                    val restoredProfile = snapshot.profile.copy(updatedAt = now)
+      163 -                    repo.setProfile(restoredProfile)
+      164 -                    profile.value = restoredProfile
+      165 -                }
+      138 +                val current = UndoSnapshot("state", repo.getAllItems(), repo.getProfile())
+      139 +                val snapshot = pop(current) ?: return@withLock
+      140 +                restoreSnapshot(repo, snapshot, now)?.let { profile.value = it }
+      141              }
+      142          }
+      143      }
+
+  Searched for 1 pattern, ran 2 shell commands (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 2 lines
+      109  import androidx.compose.ui.unit.dp
+      110  import androidx.compose.ui.unit.sp
+      111  import com.composables.icons.tabler.Tabler
+      112 +import com.composables.icons.tabler.outline.ArrowBackUp
+      113 +import com.composables.icons.tabler.outline.ArrowForwardUp
+      114  import com.composables.icons.tabler.outline.Crown
+      115  import com.composables.icons.tabler.outline.Diamond
+      116  import com.composables.icons.tabler.outline.Diamonds
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Write(shared/src/commonTest/kotlin/com/todo/UndoRedoTest.kt)
+  ⎿  Wrote 200 lines to shared/src/commonTest/kotlin/com/todo/UndoRedoTest.kt
+       1 package com.todo
+       2
+       3 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+       4 import com.todo.db.TodoDatabase
+       5 import com.todo.model.Rank
+       6 import com.todo.model.RankingProfile
+       7 import com.todo.model.RankingSystem
+       8 import com.todo.model.TaskTree
+       9 import com.todo.repository.TodoRepository
+      10 import com.todo.viewmodel.UndoManager
+     … +191 lines (ctrl+o to expand)
+
+● Update(shared/src/commonTest/kotlin/com/todo/UndoRedoTest.kt)
+  ⎿  Removed 20 lines
+       96      }
+       97
+       98      @Test
+       99 -    fun undoLeavesUnrelatedRowsChangedAfterSnapshotUntouched() = runTest {
+      100 -        val repo = newRepo()
+      101 -        repo.ensureDayRoot()
+      102 -        repo.upsert(testTask(id = "a", dueAt = 99_999_999_999))
+      103 -        repo.upsert(testTask(id = "b", title = "b-original", dueAt = 99_999_999_998))
+      104 -        val before = repo.snapshot()
+      105 -
+      106 -        // The user edits a; then a sync pull rewrites b.
+      107 -        repo.upsert(repo.getById("a")!!.copy(title = "a-edited", updatedAt = 2_000))
+      108 -        repo.upsert(repo.getById("b")!!.copy(title = "b-remote", updatedAt = 2_500, syncedAt = 2_500))
+      109 -        val remoteB = repo.getById("b")!!
+      110 -
+      111 -        restoreSnapshot(repo, before, now = 3_000)
+      112 -        assertEquals("b-remote", repo.getById("b")!!.title, "undo reverts b too?  No — wait, b drifted from the snapshot
+          -")
+      113 -        // NOTE: b DID drift from the snapshot, so snapshot semantics revert it. The guarantee
+      114 -        // is narrower: rows the snapshot AGREES with are untouched. Verified via row c below.
+      115 -        assertEquals("a", repo.getById("a")!!.title.substringBefore('-').ifEmpty { "a" })
+      116 -    }
+      117 -
+      118 -    @Test
+       99      fun undoDoesNotRewriteRowsTheSnapshotAgreesWith() = runTest {
+      100          val repo = newRepo()
+      101          repo.ensureDayRoot()
+
+  Searched for 2 patterns, ran 2 shell commands (ctrl+o to expand)
+
+● Let me check whether this ViewModel test failure predates my changes:
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+● Update(shared/src/commonMain/kotlin/com/todo/viewmodel/TodoListViewModel.kt)
+  ⎿  Added 26 lines, removed 17 lines
+      475
+      476      fun refreshOverdueTasks() {
+      477          viewModelScope.launch {
+      478 -            val now = Clock.System.now().toEpochMilliseconds()
+      479 -            val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
+      480 -            var currentProfile = repo.getProfile()
+      481 -            val basePoints = RankingSystem.basePointsByTask(currentItems, now)
+      482 -            var mutationItems = currentItems
+      483 -            TaskTree.resolve(currentItems).timeoutEligibleLeaves(rootId = null, now = now).forEach { item ->
+      484 -                if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
+      485 -                    currentProfile = RankingSystem.applyOutcome(
+      486 -                        currentProfile,
+      487 -                        basePoints[item.id] ?: 0,
+      488 -                        RankingSystem.OutcomeType.TIMEOUT_FAIL,
+      489 -                        settings.value.rankTargetMmr,
+      490 -                    ).copy(updatedAt = now)
+      491 -                    mutationItems = TaskTree.resolveLeafOutcome(mutationItems, item.id, now)
+      478 +            mutationMutex.withLock {
+      479 +                val now = Clock.System.now().toEpochMilliseconds()
+      480 +                val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
+      481 +                var currentProfile = repo.getProfile()
+      482 +                val basePoints = RankingSystem.basePointsByTask(currentItems, now)
+      483 +                var mutationItems = currentItems
+      484 +                var penalized = false
+      485 +                TaskTree.resolve(currentItems).timeoutEligibleLeaves(rootId = null, now = now).forEach { item ->
+      486 +                    if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
+      487 +                        currentProfile = RankingSystem.applyOutcome(
+      488 +                            currentProfile,
+      489 +                            basePoints[item.id] ?: 0,
+      490 +                            RankingSystem.OutcomeType.TIMEOUT_FAIL,
+      491 +                            settings.value.rankTargetMmr,
+      492 +                        ).copy(updatedAt = now)
+      493 +                        mutationItems = TaskTree.resolveLeafOutcome(mutationItems, item.id, now)
+      494 +                        penalized = true
+      495 +                    }
+      496                  }
+      497 +                // Only write the profile when something was actually penalized — an
+      498 +                // unconditional write-back can clobber a profile change that landed after this
+      499 +                // refresh read it.
+      500 +                if (penalized) {
+      501 +                    repo.setProfile(currentProfile)
+      502 +                    profile.value = currentProfile
+      503 +                }
+      504 +                repo.replaceAll(TaskTree.recompute(mutationItems, now))
+      505              }
+      494 -            repo.setProfile(currentProfile)
+      495 -            repo.replaceAll(TaskTree.recompute(mutationItems, now))
+      496 -            profile.value = currentProfile
+      506          }
+      507      }
+      508
+
+● Update(shared/src/commonTest/kotlin/com/todo/UndoRedoTest.kt)
+  ⎿  Added 2 lines, removed 1 line
+      166
+      167          assertEquals("3", manager.popUndo(current)?.label)
+      168          assertTrue(manager.canRedo.value)
+      169 +        // Redo pushes the passed-in pre-redo state back onto the undo stack.
+      170          assertEquals("now", manager.popRedo(current)?.label)
+      171
+      171 -        assertEquals("3", manager.popUndo(current)?.label)
+      172 +        assertEquals("now", manager.popUndo(current)?.label)
+      173          assertEquals("2", manager.popUndo(current)?.label)
+      174          assertNull(manager.popUndo(current), "s1 must have been evicted by the cap")
+      175
+
+  Ran 1 shell command (ctrl+o to expand)
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● All modules compile. Running the e2e screenshot flow:
+
+  Read 3 files, listed 1 directory, ran 1 shell command (ctrl+o to expand)
+
+● The post-completion shot confirms live behavior: ring animated to 12%, MMR gained, and the undo button is now enabled. Now the perf-mode
+  pass — seeding the flag and capturing:
+
+  Made 3 scratchpad edits +182 -7, read 2 files, ran 4 shell commands (ctrl+o to expand)
+
+● The video recording is running in the background (two app launches under Xvfb with ffmpeg capturing — takes a couple of minutes). I'll
+  review the frame sheet when it completes.
+
+✻ Baked for 39m 57s
+
+❯ Okay, never mind the video. I did recall a video with something. /home/yosef0hk/Videos/Screencasts/Screencast_20260712_061846.webm The
+  issue is As soon as you open a folder, it would flash the whole original tree for a split Second which looks Which Looks Disorienting
+  analyzes what causes that and fix it. its from the 2-4 second mark If you want to read the video, you can try to fix it directly if you
+  understand what's going on there
+
+● Stop Task
+  ⎿  Error: No task found with ID: b8fjivc9k
+
+  Read 2 files, ran 2 shell commands (ctrl+o to expand)
+
+❯ It is just a split second which is really hard to capture.
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 6 lines, removed 1 line
+      1019      val connectorMap = if (perfMode) emptyMap() else remember(uiState.editorItems, activeEdges) {
+      1020          buildConnectorMap(uiState.editorItems, activeEdges)
+      1021      }
+      1022 +    // Scope the whole list to the world it renders. Without this, switching worlds reuses the
+      1023 +    // same LazyColumn and animateItem cross-fades the OLD tree's rows against the new world's
+      1024 +    // for a split second — the disorienting "whole original tree flashes" bug. A fresh list
+      1025 +    // per world swaps instantly; expand/collapse within a world still animates.
+      1026 +    key(uiState.focusedEditorRootId) {
+      1027      val listState = rememberLazyListState()
+      1028      // Snap to the bottom anchor only when entering a world (or when the list first loads) —
+      1029      // NOT on every size change, otherwise expanding/collapsing a folder yanks the view to the
+      1030      // bottom of the tree.
+      1026 -    LaunchedEffect(uiState.focusedEditorRootId, uiState.editorItems.isNotEmpty()) {
+      1031 +    LaunchedEffect(uiState.editorItems.isNotEmpty()) {
+      1032          if (uiState.editorItems.isNotEmpty()) listState.scrollToItem(uiState.editorItems.lastIndex)
+      1033      }
+      1034
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line
+      1272              }
+      1273          }
+      1274      }
+      1275 +    }
+      1276  }
+      1277  }
+      1278
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 1 line
+      81  import androidx.compose.ui.graphics.vector.ImageVector
+      82  import androidx.compose.runtime.Composable
+      83  import androidx.compose.runtime.LaunchedEffect
+      84 +import androidx.compose.runtime.key
+      85  import androidx.compose.runtime.getValue
+      86  import androidx.compose.runtime.mutableIntStateOf
+      87  import androidx.compose.runtime.mutableStateOf
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+❯ Okay, that fixed it when you open a folder that didn't fix it however if you press the home button and go back.
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 7 lines, removed 4 lines
+      1025      // for a split second — the disorienting "whole original tree flashes" bug. A fresh list
+      1026      // per world swaps instantly; expand/collapse within a world still animates.
+      1027      key(uiState.focusedEditorRootId) {
+      1028 -    val listState = rememberLazyListState()
+      1029 -    // Snap to the bottom anchor only when entering a world (or when the list first loads) —
+      1030 -    // NOT on every size change, otherwise expanding/collapsing a folder yanks the view to the
+      1031 -    // bottom of the tree.
+      1028 +    // Born already scrolled to the bottom anchor: scrolling there after the first frame flashes
+      1029 +    // the top of the tree for a frame when returning to a world taller than the viewport.
+      1030 +    val listState = rememberLazyListState(
+      1031 +        initialFirstVisibleItemIndex = uiState.editorItems.lastIndex.coerceAtLeast(0),
+      1032 +    )
+      1033 +    // Re-anchor only when the list first fills (app startup inside this world) — NOT on every
+      1034 +    // size change, otherwise expanding/collapsing a folder yanks the view to the bottom.
+      1035      LaunchedEffect(uiState.editorItems.isNotEmpty()) {
+      1036          if (uiState.editorItems.isNotEmpty()) listState.scrollToItem(uiState.editorItems.lastIndex)
+      1037      }
+
+❯ Make it fix that behavior in general.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+❯ Also, the undo and redo buttons are too small. and I would rather All buttons would be at the bottom rather than having the settings
+  and edit button and refresh at the top. So the undo and redo is the most common one so they should stay on the right while the others
+  should stay on the left.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Removed 4 lines
+      235              Column(Modifier.fillMaxSize()) {
+      236                  Column(Modifier.weight(1f)) {
+      237                  if (uiState.mode == ScreenMode.MAIN) {
+      238 -                    RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackW
+          -orld = null, onHomeWorld = null)
+      238                      RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot
+           (rootId); onToggleMode() }, serif, sans, mono, if (perfMode) null else effects)
+      239                  } else {
+      240                      RailEditorWorldPager(
+     ...
+      244                              worldStack = next
+      245                              onSetFocusedEditorRoot(next.lastOrNull())
+      246                          },
+      248 -                        onSync = onSync,
+      249 -                        onToggleMode = onToggleMode,
+      247                          onNavigateEditorPath = onNavigateEditorPath,
+      251 -                        onSettings = { activeSheet = RailSheet.Settings },
+      248                          onToggleExpanded = onToggleExpanded,
+      249                          onAddChild = { parent ->
+      250                              activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, N
+           odeKind.TASK, null, parent.item.effectiveScheduledDay, parent.cadence, null, null))
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 21 lines, removed 1 line
+      277                      )
+      278                  }
+      279                  }
+      280 -                RailUndoBar(uiState.canUndo, uiState.canRedo, onUndo, onRedo)
+      280 +                RailBottomBar(
+      281 +                    uiState = uiState,
+      282 +                    onSync = onSync,
+      283 +                    onSettings = { activeSheet = RailSheet.Settings },
+      284 +                    onToggleMode = onToggleMode,
+      285 +                    onBackWorld = if (uiState.mode == ScreenMode.EDITOR && worldStack.isNotEmpty()) {
+      286 +                        {
+      287 +                            val next = worldStack.dropLast(1)
+      288 +                            worldStack = next
+      289 +                            onSetFocusedEditorRoot(next.lastOrNull())
+      290 +                        }
+      291 +                    } else null,
+      292 +                    onHomeWorld = if (uiState.mode == ScreenMode.EDITOR && worldStack.isNotEmpty()) {
+      293 +                        {
+      294 +                            worldStack = emptyList()
+      295 +                            onSetFocusedEditorRoot(null)
+      296 +                        }
+      297 +                    } else null,
+      298 +                    onUndo = onUndo,
+      299 +                    onRedo = onRedo,
+      300 +                )
+      301              }
+      302              // In performance mode the overlay (and its frame loop) is never composed at all.
+      303              if (!perfMode) CompletionEffectOverlay(effects.completion, Modifier.fillMaxSize())
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Added 28 lines, removed 28 lines
+      477  }
+      478
+      479  /**
+      480 - * Undo/redo live in a slim bar at the very bottom edge, right-aligned — prime thumb territory
+      481 - * per the reachability rule, since mis-taps are frequent and undo must be instantly at hand.
+      480 + * Single control bar at the very bottom edge — everything is thumb-reachable per the
+      481 + * reachability rule. Undo/redo are the most-used controls, so they sit large on the right
+      482 + * where the thumb rests; navigation and low-frequency chrome (back/home, sync, settings,
+      483 + * mode toggle) line up on the left.
+      484   */
+      485  @Composable
+      484 -private fun RailUndoBar(canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit) {
+      485 -    Row(
+      486 -        Modifier.fillMaxWidth().elementScrim().padding(end = 12.dp),
+      487 -        horizontalArrangement = Arrangement.End,
+      488 -        verticalAlignment = Alignment.CenterVertically,
+      489 -    ) {
+      490 -        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(44.dp)) {
+      491 -            Icon(Tabler.Outline.ArrowBackUp, "Undo", tint = if (canUndo) RailColors.text else RailColors.faint, modifier
+          - = Modifier.size(20.dp))
+      492 -        }
+      493 -        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(44.dp)) {
+      494 -            Icon(Tabler.Outline.ArrowForwardUp, "Redo", tint = if (canRedo) RailColors.text else RailColors.faint, modif
+          -ier = Modifier.size(20.dp))
+      495 -        }
+      496 -    }
+      497 -}
+      498 -
+      499 -@Composable
+      500 -private fun RailTopBar(
+      486 +private fun RailBottomBar(
+      487      uiState: UiState,
+      488      onSync: () -> Unit,
+      503 -    onToggleMode: () -> Unit,
+      489      onSettings: () -> Unit,
+      490 +    onToggleMode: () -> Unit,
+      491      onBackWorld: (() -> Unit)?,
+      492      onHomeWorld: (() -> Unit)?,
+      493 +    onUndo: () -> Unit,
+      494 +    onRedo: () -> Unit,
+      495  ) {
+      496      Row(
+      497 +        Modifier.fillMaxWidth().elementScrim().padding(horizontal = 10.dp, vertical = 2.dp),
+      498          verticalAlignment = Alignment.CenterVertically,
+      510 -        modifier = Modifier.fillMaxWidth().elementScrim().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.d
+          -p),
+      499      ) {
+      512 -        if (uiState.mode == ScreenMode.EDITOR && onBackWorld != null && onHomeWorld != null) {
+      513 -            IconButton(onClick = onBackWorld) {
+      500 +        if (onBackWorld != null) {
+      501 +            IconButton(onClick = onBackWorld, modifier = Modifier.size(48.dp)) {
+      502                  Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to parent folder", tint = RailColors.text, modifier = Mo
+           difier.size(20.dp))
+      503              }
+      516 -            IconButton(onClick = onHomeWorld) {
+      504 +        }
+      505 +        if (onHomeWorld != null) {
+      506 +            IconButton(onClick = onHomeWorld, modifier = Modifier.size(48.dp)) {
+      507                  Icon(Icons.Default.Home, "Return to base tree", tint = RailColors.text, modifier = Modifier.size(20.dp))
+      508              }
+      509          }
+      520 -        Spacer(Modifier.weight(1f))
+      521 -        IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.
+          -size(20.dp)) }
+      522 -        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier =
+          -Modifier.size(20.dp)) }
+      523 -        IconButton(onClick = onToggleMode) {
+      510 +        IconButton(onClick = onSync, modifier = Modifier.size(48.dp)) {
+      511 +            Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp))
+      512 +        }
+      513 +        IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
+      514 +            Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier = Modifier.size(20.dp))
+      515 +        }
+      516 +        IconButton(onClick = onToggleMode, modifier = Modifier.size(48.dp)) {
+      517              Icon(
+      518                  if (uiState.mode == ScreenMode.MAIN) Icons.Default.Edit else Icons.AutoMirrored.Filled.List,
+      519                  "Switch mode",
+     ...
+      521                  modifier = Modifier.size(20.dp),
+      522              )
+      523          }
+      524 +        Spacer(Modifier.weight(1f))
+      525 +        IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(56.dp)) {
+      526 +            Icon(Tabler.Outline.ArrowBackUp, "Undo", tint = if (uiState.canUndo) RailColors.text else RailColors.faint,
+          +modifier = Modifier.size(28.dp))
+      527 +        }
+      528 +        IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(56.dp)) {
+      529 +            Icon(Tabler.Outline.ArrowForwardUp, "Redo", tint = if (uiState.canRedo) RailColors.text else RailColors.fain
+          +t, modifier = Modifier.size(28.dp))
+      530 +        }
+      531      }
+      532  }
+      533
+
+● Now prune the dead params from the pager and EditorWorldPage:
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Removed 3 lines
+      536      uiState: UiState,
+      537      worldStack: List<String>,
+      538      onWorldStackChange: (List<String>) -> Unit,
+      539 -    onSync: () -> Unit,
+      540 -    onToggleMode: () -> Unit,
+      539      onNavigateEditorPath: (String) -> Unit,
+      542 -    onSettings: () -> Unit,
+      540      onToggleExpanded: (String) -> Unit,
+      541      onAddChild: (EditorTaskUi) -> Unit,
+      542      onDelete: (String) -> Unit,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)  ⎿  Removed 5 lines
+      596                  val stagedRoot = stagedRootId.takeUnless { it == BASE_EDITOR_WORLD_KEY }
+      597                  EditorWorldPage(
+      598                      uiState = uiState.copy(editorItems = stagedRows, focusedEditorRootId = stagedRoot),
+      599 -                    onSync = onSync,
+      600 -                    onToggleMode = onToggleMode,
+      599                      onNavigateEditorPath = onNavigateEditorPath,
+      602 -                    onSettings = onSettings,
+      603 -                    onBackWorld = null,
+      604 -                    onHomeWorld = null,
+      600                      onToggleExpanded = onToggleExpanded,
+      601                      onAddChild = onAddChild,
+      602                      onDelete = onDelete,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Removed 5 lines
+      615              }
+      616              EditorWorldPage(
+      617                  uiState = uiState.copy(editorItems = currentRows, focusedEditorRootId = currentRootId),
+      618 -                onSync = onSync,
+      619 -                onToggleMode = onToggleMode,
+      618                  onNavigateEditorPath = onNavigateEditorPath,
+      621 -                onSettings = onSettings,
+      622 -                onBackWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(worldStack.dropLast(1)) } } else null,
+      623 -                onHomeWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(emptyList()) } } else null,
+      619                  onToggleExpanded = onToggleExpanded,
+      620                  onAddChild = onAddChild,
+      621                  onDelete = onDelete,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Removed 5 lines
+      636  @Composable
+      637  private fun EditorWorldPage(
+      638      uiState: UiState,
+      639 -    onSync: () -> Unit,
+      640 -    onToggleMode: () -> Unit,
+      639      onNavigateEditorPath: (String) -> Unit,
+      642 -    onSettings: () -> Unit,
+      643 -    onBackWorld: (() -> Unit)?,
+      644 -    onHomeWorld: (() -> Unit)?,
+      640      onToggleExpanded: (String) -> Unit,
+      641      onAddChild: (EditorTaskUi) -> Unit,
+      642      onDelete: (String) -> Unit,
+
+● Update(shared/src/commonMain/kotlin/com/todo/ui/TodoScreen.kt)
+  ⎿  Removed 1 line
+      650      mono: FontFamily,
+      651      modifier: Modifier,
+      652  ) = Column(modifier) {
+      653 -    RailTopBar(uiState, onSync, onToggleMode, onSettings, onBackWorld, onHomeWorld)
+      653      RailEditorPathInput(
+      654          path = uiState.editorLocationPath,
+      655          error = uiState.editorPathError,
+
+  Ran 2 shell commands (ctrl+o to expand)

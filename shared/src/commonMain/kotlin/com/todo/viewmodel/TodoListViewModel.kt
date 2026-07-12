@@ -22,7 +22,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,6 +87,8 @@ data class UiState(
     val focusedEditorRootId: String? = null,
     val editorLocationPath: String = "./",
     val editorPathError: String? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
 )
 
 private data class UiInputs(
@@ -106,15 +110,48 @@ class TodoListViewModel(
     private val editorPathError = MutableStateFlow<String?>(null)
     private val mutationMutex = Mutex()
     private val advancingItemIds = mutableSetOf<String>()
+    private val undoManager = UndoManager()
+
+    /**
+     * Captures a pre-mutation snapshot and records it only if [block] actually changed
+     * something. Must be called while holding [mutationMutex] so snapshot + mutation are
+     * atomic against the minute tick and sync. Automatic mutations (timeouts, sync pulls,
+     * expansion toggles) deliberately do NOT record — failure must stay costly, and view
+     * state is noise.
+     */
+    private suspend fun recordingUndo(label: String, block: suspend () -> Unit) {
+        val before = UndoSnapshot(label, repo.getAllItems(), repo.getProfile())
+        block()
+        if (repo.getAllItems() != before.items || repo.getProfile() != before.profile) {
+            undoManager.record(before)
+        }
+    }
+
+    fun undo() = applyHistorySnapshot { current -> undoManager.popUndo(current) }
+
+    fun redo() = applyHistorySnapshot { current -> undoManager.popRedo(current) }
+
+    private fun applyHistorySnapshot(pop: (UndoSnapshot) -> UndoSnapshot?) {
+        viewModelScope.launch {
+            mutationMutex.withLock {
+                val now = Clock.System.now().toEpochMilliseconds()
+                val current = UndoSnapshot("state", repo.getAllItems(), repo.getProfile())
+                val snapshot = pop(current) ?: return@withLock
+                restoreSnapshot(repo, snapshot, now)?.let { profile.value = it }
+            }
+        }
+    }
 
     private val uiInputs = combine(repo.observeItems(), mode, profile, settings) { items, mode, profile, settings ->
         UiInputs(items, mode, profile, settings)
     }
 
-    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId, editorPathError) { input, now, requestedFocusedRootId, pathError ->
+    private val undoAvailability = combine(undoManager.canUndo, undoManager.canRedo) { u, r -> u to r }
+
+    val uiState: StateFlow<UiState> = combine(uiInputs, clock, focusedEditorRootId, editorPathError, undoAvailability) { input, now, requestedFocusedRootId, pathError, undoFlags ->
         val (items, mode, profile, settings) = input
-        val points = RankingSystem.basePointsByTask(items, now)
         val tree = TaskTree.resolve(items)
+        val points = RankingSystem.basePointsByTask(tree, now)
         val representativeLeaves = tree.representativeLeaves(rootId = null, now = now)
         fun project(leaves: List<TodoItem>, limit: Int) = leaves.take(limit).map {
                 MainTaskUi(
@@ -128,7 +165,7 @@ class TodoListViewModel(
         val sharedItems = project(representativeLeaves, 4)
         val rootMainItems = ROOT_IDS_IN_EDITOR_ORDER.associateWith { rootId -> project(tree.representativeLeaves(rootId, now), 4) }
         val mainItems = sharedItems
-        fun projectEditorRows(rootId: String?): List<EditorTaskUi> = TaskTree.visibleEditorRows(items, rootId).map {
+        fun projectEditorRows(rootId: String?): List<EditorTaskUi> = TaskTree.visibleEditorRows(tree, rootId).map {
             val representativePath = if ((it.item.kind == NodeKind.TASK_FOLDER || it.item.kind == NodeKind.ROTATING_FOLDER) && it.canExpand) {
                 tree.representativePath(it.item, now)
             } else {
@@ -147,7 +184,7 @@ class TodoListViewModel(
                 hasChildren = it.hasChildren,
                 showEmptyTaskFolderWarning = it.item.kind == NodeKind.TASK_FOLDER &&
                     it.hasChildren &&
-                    !TaskTree.hasActionableLeafDescendant(items, it.item.id),
+                    !tree.hasActionableLeafDescendant(it.item.id),
                 basePoints = points[it.item.id] ?: 0,
                 rarityLabel = RankingSystem.rarityLabel(displayRarity),
                 rarityToken = displayRarity.name,
@@ -162,21 +199,30 @@ class TodoListViewModel(
                 canMoveDown = rotatingParent != null && siblingIndex >= 0 && siblingIndex < siblings.lastIndex,
                 rotationSlotIndex = if (rotatingParent != null && siblingIndex >= 0) siblingIndex + 1 else null,
                 isCurrentRotationSlot = currentRotationChildId == it.item.id,
-                cadence = rootCadence(TaskTree.rootIdFor(items, it.item.id) ?: DAY_ROOT_ID),
+                cadence = rootCadence(tree.rootIdFor(it.item.id) ?: DAY_ROOT_ID),
             )
         }
         val validFocusedRootId = TaskTree.validFocusedEditorRootId(items, requestedFocusedRootId)
-        val worldRoots = listOf<String?>(null) + tree.activeItems
-            .filter { TaskTree.validFocusedEditorRootId(items, it.id) != null }
-            .map { it.id }
+        val editorRows = projectEditorRows(validFocusedRootId)
+        // Only worlds reachable in one pager gesture are staged: the base tree, the focused
+        // world and its ancestor chain (back-drag), and container rows visible in the focused
+        // world (forward-drag). Projecting every folder world was the pipeline's biggest cost.
+        val worldRoots = buildList<String?> {
+            add(null)
+            var cursor: String? = validFocusedRootId
+            while (cursor != null) {
+                add(cursor)
+                cursor = tree.byId[cursor]?.parentId
+            }
+            editorRows.forEach { row -> if (!row.isLeafTask && row.item.id != validFocusedRootId) add(row.item.id) }
+        }.distinct()
         val editorItemsByWorld = worldRoots.associate { rootId ->
-            (rootId ?: BASE_EDITOR_WORLD_KEY) to projectEditorRows(rootId)
+            (rootId ?: BASE_EDITOR_WORLD_KEY) to if (rootId == validFocusedRootId) editorRows else projectEditorRows(rootId)
         }
-        val editorRows = editorItemsByWorld[validFocusedRootId ?: BASE_EDITOR_WORLD_KEY].orEmpty()
         val currentTask = representativeLeaves.firstOrNull()
         // The day root is the task-folder for everything: this is the single continuous chain
         // from the root down to the globally most-urgent leaf, used to highlight that path.
-        val dayRootPath = TaskTree.currentRepresentativePath(items, DAY_ROOT_ID)
+        val dayRootPath = tree.byId[DAY_ROOT_ID]?.let { tree.representativePath(it, now) }
         UiState(
             mainItems = mainItems,
             sharedItems = sharedItems,
@@ -192,8 +238,12 @@ class TodoListViewModel(
             focusedEditorRootId = validFocusedRootId,
             editorLocationPath = TaskTree.editorLocationPath(items, validFocusedRootId),
             editorPathError = pathError,
+            canUndo = undoFlags.first,
+            canRedo = undoFlags.second,
         )
     }.catch { emit(UiState(error = it.message)) }
+        // The projection above is pure but heavy; keep it off the main thread.
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState(loading = true))
 
     init {
@@ -241,9 +291,11 @@ class TodoListViewModel(
         if (title.isBlank() || icon?.isBlank() == true) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
+            mutationMutex.withLock {
+            recordingUndo("add task") {
             val current = TaskTree.ensureRoots(repo.getAllItems(), now)
-            val parent = current.firstOrNull { it.id == parentId } ?: return@launch
-            if (parent.kind == NodeKind.TASK) return@launch
+            val parent = current.firstOrNull { it.id == parentId } ?: return@recordingUndo
+            if (parent.kind == NodeKind.TASK) return@recordingUndo
             val resolvedIcon = icon ?: parent.icon
             val resolvedTime = explicitScheduledTimeMinutes ?: parent.effectiveScheduledTimeMinutes
             val resolvedDay = explicitScheduledDay ?: parent.effectiveScheduledDay
@@ -278,7 +330,15 @@ class TodoListViewModel(
                     sortPosition = nextPosition,
                 )
             )
-            if (parentId in ROOT_IDS_IN_EDITOR_ORDER) toggleExpanded(parentId, true)
+            // Inline (not via toggleExpanded's own coroutine) so the expansion lands inside
+            // this undo step's snapshot window instead of racing it.
+            if (parentId in ROOT_IDS_IN_EDITOR_ORDER) {
+                repo.getById(parentId)?.takeIf { !it.isExpanded }?.let {
+                    repo.upsert(it.copy(isExpanded = true, updatedAt = now))
+                }
+            }
+            }
+            }
         }
     }
 
@@ -286,9 +346,11 @@ class TodoListViewModel(
         if (title.isBlank() || icon.isBlank()) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
+            mutationMutex.withLock {
+            recordingUndo("edit task") {
             val current = TaskTree.ensureRoots(repo.getAllItems(), now)
             val hasChildren = current.any { it.parentId == item.id && !it.deleted }
-            if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && kind == NodeKind.TASK && hasChildren && !deleteChildren) return@launch
+            if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && kind == NodeKind.TASK && hasChildren && !deleteChildren) return@recordingUndo
             if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && kind == NodeKind.TASK && hasChildren) {
                 current.filter { it.id in TaskTree.subtreeIds(current, item.id) && it.id != item.id }
                     .forEach { repo.upsert(it.copy(deleted = true, updatedAt = now)) }
@@ -305,6 +367,8 @@ class TodoListViewModel(
                     updatedAt = now,
                 )
             )
+            }
+            }
         }
     }
 
@@ -318,12 +382,14 @@ class TodoListViewModel(
     fun setRotationChild(rotatorId: String, childId: String) {
         viewModelScope.launch {
             mutationMutex.withLock {
-                val now = Clock.System.now().toEpochMilliseconds()
-                val items = repo.getAllItems()
-                val tree = TaskTree.resolve(items)
-                val rotator = tree.byId[rotatorId] ?: return@withLock
-                if (rotator.kind != NodeKind.ROTATING_FOLDER || tree.children(rotatorId).none { it.id == childId }) return@withLock
-                repo.upsert(rotator.copy(rotationCurrentChildId = childId, rotationCycleStartedAt = now, rotationAvailableAt = null, updatedAt = now))
+                recordingUndo("select rotation") {
+                    val now = Clock.System.now().toEpochMilliseconds()
+                    val items = repo.getAllItems()
+                    val tree = TaskTree.resolve(items)
+                    val rotator = tree.byId[rotatorId] ?: return@recordingUndo
+                    if (rotator.kind != NodeKind.ROTATING_FOLDER || tree.children(rotatorId).none { it.id == childId }) return@recordingUndo
+                    repo.upsert(rotator.copy(rotationCurrentChildId = childId, rotationCycleStartedAt = now, rotationAvailableAt = null, updatedAt = now))
+                }
             }
         }
     }
@@ -332,15 +398,16 @@ class TodoListViewModel(
         if (delta == 0) return
         viewModelScope.launch {
             mutationMutex.withLock {
+                recordingUndo("reorder rotation") {
                 val now = Clock.System.now().toEpochMilliseconds()
                 val tree = TaskTree.resolve(repo.getAllItems())
-                val item = tree.byId[itemId] ?: return@withLock
-                val parent = item.parentId?.let(tree.byId::get) ?: return@withLock
-                if (parent.kind != NodeKind.ROTATING_FOLDER) return@withLock
+                val item = tree.byId[itemId] ?: return@recordingUndo
+                val parent = item.parentId?.let(tree.byId::get) ?: return@recordingUndo
+                if (parent.kind != NodeKind.ROTATING_FOLDER) return@recordingUndo
                 val siblings = tree.rotationChildren(parent)
                 val from = siblings.indexOfFirst { it.id == itemId }
                 val to = (from + if (delta < 0) -1 else 1).coerceIn(0, siblings.lastIndex)
-                if (from < 0 || from == to) return@withLock
+                if (from < 0 || from == to) return@recordingUndo
                 // Normalize positions while swapping so legacy null positions become stable.
                 val reordered = siblings.mapIndexed { index, sibling ->
                     val position = when (index) { from -> to.toLong(); to -> from.toLong(); else -> index.toLong() }
@@ -348,6 +415,7 @@ class TodoListViewModel(
                 }
                 val reorderedById = reordered.associateBy { it.id }
                 repo.replaceAll(tree.activeItems.map { reorderedById[it.id] ?: it })
+                }
             }
         }
     }
@@ -362,15 +430,17 @@ class TodoListViewModel(
         viewModelScope.launch {
             try {
                 mutationMutex.withLock {
-                    val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
-                    val current = currentItems.firstOrNull { it.id == item.id } ?: return@withLock
-                    // Reject a stale gesture/message for an occurrence that already advanced.
-                    if (current.nextDueAt != item.nextDueAt || current.lastOutcomeAt != item.lastOutcomeAt) return@withLock
-                    val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
-                    val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.value.rankTargetMmr).copy(updatedAt = now)
-                    repo.setProfile(updatedProfile)
-                    profile.value = updatedProfile
-                    repo.replaceAll(TaskTree.recompute(TaskTree.resolveLeafOutcome(currentItems, current.id, now), now))
+                    recordingUndo(if (outcomeType == RankingSystem.OutcomeType.SUCCESS) "complete task" else "skip task") {
+                        val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
+                        val current = currentItems.firstOrNull { it.id == item.id } ?: return@recordingUndo
+                        // Reject a stale gesture/message for an occurrence that already advanced.
+                        if (current.nextDueAt != item.nextDueAt || current.lastOutcomeAt != item.lastOutcomeAt) return@recordingUndo
+                        val basePoints = RankingSystem.basePointsByTask(currentItems)[current.id] ?: 0
+                        val updatedProfile = RankingSystem.applyOutcome(repo.getProfile(), basePoints, outcomeType, settings.value.rankTargetMmr).copy(updatedAt = now)
+                        repo.setProfile(updatedProfile)
+                        profile.value = updatedProfile
+                        repo.replaceAll(TaskTree.recompute(TaskTree.resolveLeafOutcome(currentItems, current.id, now), now))
+                    }
                 }
             } finally {
                 synchronized(advancingItemIds) { advancingItemIds.remove(item.id) }
@@ -381,6 +451,8 @@ class TodoListViewModel(
     fun deleteItem(id: String) {
         if (id in ROOT_IDS_IN_EDITOR_ORDER) return
         viewModelScope.launch {
+            mutationMutex.withLock {
+            recordingUndo("delete task") {
             val now = Clock.System.now().toEpochMilliseconds()
             val tree = TaskTree.resolve(repo.getAllItems())
             val removed = tree.byId[id]
@@ -396,30 +468,41 @@ class TodoListViewModel(
             if (parent?.kind == NodeKind.ROTATING_FOLDER && parent.rotationCurrentChildId == id) {
                 repo.upsert(parent.copy(rotationCurrentChildId = successor?.id, rotationCycleStartedAt = now, updatedAt = now))
             }
+            }
+            }
         }
     }
 
     fun refreshOverdueTasks() {
         viewModelScope.launch {
-            val now = Clock.System.now().toEpochMilliseconds()
-            val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
-            var currentProfile = repo.getProfile()
-            val basePoints = RankingSystem.basePointsByTask(currentItems, now)
-            var mutationItems = currentItems
-            TaskTree.resolve(currentItems).timeoutEligibleLeaves(rootId = null, now = now).forEach { item ->
-                if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
-                    currentProfile = RankingSystem.applyOutcome(
-                        currentProfile,
-                        basePoints[item.id] ?: 0,
-                        RankingSystem.OutcomeType.TIMEOUT_FAIL,
-                        settings.value.rankTargetMmr,
-                    ).copy(updatedAt = now)
-                    mutationItems = TaskTree.resolveLeafOutcome(mutationItems, item.id, now)
+            mutationMutex.withLock {
+                val now = Clock.System.now().toEpochMilliseconds()
+                val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
+                var currentProfile = repo.getProfile()
+                val basePoints = RankingSystem.basePointsByTask(currentItems, now)
+                var mutationItems = currentItems
+                var penalized = false
+                TaskTree.resolve(currentItems).timeoutEligibleLeaves(rootId = null, now = now).forEach { item ->
+                    if ((item.nextDueAt ?: Long.MAX_VALUE) <= now) {
+                        currentProfile = RankingSystem.applyOutcome(
+                            currentProfile,
+                            basePoints[item.id] ?: 0,
+                            RankingSystem.OutcomeType.TIMEOUT_FAIL,
+                            settings.value.rankTargetMmr,
+                        ).copy(updatedAt = now)
+                        mutationItems = TaskTree.resolveLeafOutcome(mutationItems, item.id, now)
+                        penalized = true
+                    }
                 }
+                // Only write the profile when something was actually penalized — an
+                // unconditional write-back can clobber a profile change that landed after this
+                // refresh read it.
+                if (penalized) {
+                    repo.setProfile(currentProfile)
+                    profile.value = currentProfile
+                }
+                repo.replaceAll(TaskTree.recompute(mutationItems, now))
             }
-            repo.setProfile(currentProfile)
-            repo.replaceAll(TaskTree.recompute(mutationItems, now))
-            profile.value = currentProfile
         }
     }
 
@@ -437,12 +520,21 @@ class TodoListViewModel(
         val sanitized = value.coerceAtLeast(1)
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
-            val updatedSettings = AppSettings(rankTargetMmr = sanitized, updatedAt = now)
+            val updatedSettings = settings.value.copy(rankTargetMmr = sanitized, updatedAt = now)
             repo.setSettings(updatedSettings)
             settings.value = updatedSettings
             val normalizedProfile = RankingSystem.normalize(repo.getProfile().rank, repo.getProfile().rankMmr, repo.getProfile().updatedAt, sanitized)
             repo.setProfile(normalizedProfile)
             profile.value = normalizedProfile
+        }
+    }
+
+    fun updatePerformanceMode(enabled: Boolean) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        viewModelScope.launch {
+            val updatedSettings = settings.value.copy(performanceMode = enabled, updatedAt = now)
+            repo.setSettings(updatedSettings)
+            settings.value = updatedSettings
         }
     }
 

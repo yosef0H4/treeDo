@@ -3,6 +3,10 @@ package com.todo.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -62,15 +66,22 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +110,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.tabler.Tabler
+import com.composables.icons.tabler.outline.ArrowBackUp
+import com.composables.icons.tabler.outline.ArrowForwardUp
 import com.composables.icons.tabler.outline.Crown
 import com.composables.icons.tabler.outline.Diamond
 import com.composables.icons.tabler.outline.Diamonds
@@ -201,6 +214,9 @@ fun TodoScreen(
     onMoveItem: (String, Int) -> Unit,
     onSetRotationChild: (String, String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
+    onUpdatePerformanceMode: (Boolean) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onSetFocusedEditorRoot: (String?) -> Unit,
     onNavigateEditorPath: (String) -> Unit,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)? = null,
@@ -210,14 +226,16 @@ fun TodoScreen(
     val sans = railSansFamily()
     val serif = railSerifFamily()
     val mono = railMonoFamily()
+    val perfMode = uiState.settings.performanceMode
+    val effects = remember { RailEffects() }
 
     MaterialTheme(colorScheme = RailDarkScheme) {
         Box(Modifier.fillMaxSize().background(RailColors.bg)) {
-            RailOceanBackground(Modifier.fillMaxSize())
+            RailOceanBackground(Modifier.fillMaxSize(), animated = !perfMode)
             Column(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f)) {
                 if (uiState.mode == ScreenMode.MAIN) {
-                    RailTopBar(uiState, onSync, onToggleMode, onSettings = { activeSheet = RailSheet.Settings }, onBackWorld = null, onHomeWorld = null)
-                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot(rootId); onToggleMode() }, serif, sans, mono)
+                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot(rootId); onToggleMode() }, serif, sans, mono, if (perfMode) null else effects)
                 } else {
                     RailEditorWorldPager(
                         uiState = uiState,
@@ -226,10 +244,7 @@ fun TodoScreen(
                             worldStack = next
                             onSetFocusedEditorRoot(next.lastOrNull())
                         },
-                        onSync = onSync,
-                        onToggleMode = onToggleMode,
                         onNavigateEditorPath = onNavigateEditorPath,
-                        onSettings = { activeSheet = RailSheet.Settings },
                         onToggleExpanded = onToggleExpanded,
                         onAddChild = { parent ->
                             activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, NodeKind.TASK, null, parent.item.effectiveScheduledDay, parent.cadence, null, null))
@@ -261,7 +276,31 @@ fun TodoScreen(
                         onMoveItem = onMoveItem,
                     )
                 }
+                }
+                RailBottomBar(
+                    uiState = uiState,
+                    onSync = onSync,
+                    onSettings = { activeSheet = RailSheet.Settings },
+                    onToggleMode = onToggleMode,
+                    onBackWorld = if (uiState.mode == ScreenMode.EDITOR && worldStack.isNotEmpty()) {
+                        {
+                            val next = worldStack.dropLast(1)
+                            worldStack = next
+                            onSetFocusedEditorRoot(next.lastOrNull())
+                        }
+                    } else null,
+                    onHomeWorld = if (uiState.mode == ScreenMode.EDITOR && worldStack.isNotEmpty()) {
+                        {
+                            worldStack = emptyList()
+                            onSetFocusedEditorRoot(null)
+                        }
+                    } else null,
+                    onUndo = onUndo,
+                    onRedo = onRedo,
+                )
             }
+            // In performance mode the overlay (and its frame loop) is never composed at all.
+            if (!perfMode) CompletionEffectOverlay(effects.completion, Modifier.fillMaxSize())
         }
 
         // A deletion or kind change can invalidate the focused root. The view model falls back
@@ -305,6 +344,8 @@ fun TodoScreen(
             )
             is RailSheet.Settings -> RailSettingsSheet(
                 rankTargetMmr = uiState.settings.rankTargetMmr,
+                performanceMode = uiState.settings.performanceMode,
+                onUpdatePerformanceMode = onUpdatePerformanceMode,
                 onDismiss = { activeSheet = null },
                 onSave = {
                     onUpdateRankTargetMmr(it)
@@ -337,9 +378,9 @@ private fun RailEditorPathInput(path: String, error: String?, onSubmit: (String)
 }
 
 @Composable
-private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily) {
+private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily, effects: RailEffects?) {
     LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono) }
+        item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono, effects) }
         fun section(key: String, title: String, rootId: String?, rows: List<MainTaskUi>) {
             item(key = "header-$key") {
                 Row(
@@ -356,7 +397,7 @@ private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit
             }
             if (rows.isEmpty()) item(key = "empty-$key") { Text("No ${title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)) }
             items(rows, key = { "$key:${it.item.id}:${it.item.nextDueAt}" }) { row ->
-                RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono)
+                RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
             }
         }
         section("shared", "Shared", null, uiState.sharedItems)
@@ -375,9 +416,14 @@ private fun RailMainSwipeRow(
     serif: FontFamily,
     sans: FontFamily,
     mono: FontFamily,
+    effects: RailEffects?,
 ) {
     var pendingOutcome by remember(row.item.id, row.item.nextDueAt) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
     val actionScope = rememberCoroutineScope()
+    // Written on every placement, read only at the moment of completion — never stale.
+    var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val density = LocalDensity.current.density
+    val rarityColor = railRarityColor(row.rarityToken)
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             when {
@@ -387,7 +433,10 @@ private fun RailMainSwipeRow(
                     actionScope.launch {
                         delay(1_000)
                         when (value) {
-                            SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
+                            SwipeToDismissBoxValue.StartToEnd -> {
+                                effects?.launchCompletion(rowCoordinates, rarityColor, density)
+                                onMarkSuccess(row.item)
+                            }
                             SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
                             SwipeToDismissBoxValue.Settled -> Unit
                         }
@@ -423,41 +472,61 @@ private fun RailMainSwipeRow(
             }
         },
     ) {
-        Box(Modifier.elementScrim()) { RailMainRow(row, serif, sans, mono) }
+        Box(Modifier.onGloballyPositioned { rowCoordinates = it }.elementScrim()) { RailMainRow(row, serif, sans, mono) }
     }
 }
 
+/**
+ * Single control bar at the very bottom edge — everything is thumb-reachable per the
+ * reachability rule. Undo/redo are the most-used controls, so they sit large on the right
+ * where the thumb rests; navigation and low-frequency chrome (back/home, sync, settings,
+ * mode toggle) line up on the left.
+ */
 @Composable
-private fun RailTopBar(
+private fun RailBottomBar(
     uiState: UiState,
     onSync: () -> Unit,
-    onToggleMode: () -> Unit,
     onSettings: () -> Unit,
+    onToggleMode: () -> Unit,
     onBackWorld: (() -> Unit)?,
     onHomeWorld: (() -> Unit)?,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
 ) {
     Row(
+        Modifier.fillMaxWidth().elementScrim().padding(horizontal = 10.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().elementScrim().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 14.dp),
     ) {
-        if (uiState.mode == ScreenMode.EDITOR && onBackWorld != null && onHomeWorld != null) {
-            IconButton(onClick = onBackWorld) {
+        if (onBackWorld != null) {
+            IconButton(onClick = onBackWorld, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to parent folder", tint = RailColors.text, modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onHomeWorld) {
+        }
+        if (onHomeWorld != null) {
+            IconButton(onClick = onHomeWorld, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Home, "Return to base tree", tint = RailColors.text, modifier = Modifier.size(20.dp))
             }
         }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onSync) { Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
-        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier = Modifier.size(20.dp)) }
-        IconButton(onClick = onToggleMode) {
+        IconButton(onClick = onSync, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Default.Refresh, "Sync", tint = RailColors.faint, modifier = Modifier.size(20.dp))
+        }
+        IconButton(onClick = onSettings, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Default.Settings, "Settings", tint = RailColors.faint, modifier = Modifier.size(20.dp))
+        }
+        IconButton(onClick = onToggleMode, modifier = Modifier.size(48.dp)) {
             Icon(
                 if (uiState.mode == ScreenMode.MAIN) Icons.Default.Edit else Icons.AutoMirrored.Filled.List,
                 "Switch mode",
                 tint = RailColors.text,
                 modifier = Modifier.size(20.dp),
             )
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(56.dp)) {
+            Icon(Tabler.Outline.ArrowBackUp, "Undo", tint = if (uiState.canUndo) RailColors.text else RailColors.faint, modifier = Modifier.size(28.dp))
+        }
+        IconButton(onClick = onRedo, enabled = uiState.canRedo, modifier = Modifier.size(56.dp)) {
+            Icon(Tabler.Outline.ArrowForwardUp, "Redo", tint = if (uiState.canRedo) RailColors.text else RailColors.faint, modifier = Modifier.size(28.dp))
         }
     }
 }
@@ -467,10 +536,7 @@ private fun RailEditorWorldPager(
     uiState: UiState,
     worldStack: List<String>,
     onWorldStackChange: (List<String>) -> Unit,
-    onSync: () -> Unit,
-    onToggleMode: () -> Unit,
     onNavigateEditorPath: (String) -> Unit,
-    onSettings: () -> Unit,
     onToggleExpanded: (String) -> Unit,
     onAddChild: (EditorTaskUi) -> Unit,
     onDelete: (String) -> Unit,
@@ -530,12 +596,7 @@ private fun RailEditorWorldPager(
                 val stagedRoot = stagedRootId.takeUnless { it == BASE_EDITOR_WORLD_KEY }
                 EditorWorldPage(
                     uiState = uiState.copy(editorItems = stagedRows, focusedEditorRootId = stagedRoot),
-                    onSync = onSync,
-                    onToggleMode = onToggleMode,
                     onNavigateEditorPath = onNavigateEditorPath,
-                    onSettings = onSettings,
-                    onBackWorld = null,
-                    onHomeWorld = null,
                     onToggleExpanded = onToggleExpanded,
                     onAddChild = onAddChild,
                     onDelete = onDelete,
@@ -554,12 +615,7 @@ private fun RailEditorWorldPager(
             }
             EditorWorldPage(
                 uiState = uiState.copy(editorItems = currentRows, focusedEditorRootId = currentRootId),
-                onSync = onSync,
-                onToggleMode = onToggleMode,
                 onNavigateEditorPath = onNavigateEditorPath,
-                onSettings = onSettings,
-                onBackWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(worldStack.dropLast(1)) } } else null,
-                onHomeWorld = if (worldStack.isNotEmpty()) { { onWorldStackChange(emptyList()) } } else null,
                 onToggleExpanded = onToggleExpanded,
                 onAddChild = onAddChild,
                 onDelete = onDelete,
@@ -580,12 +636,7 @@ private fun RailEditorWorldPager(
 @Composable
 private fun EditorWorldPage(
     uiState: UiState,
-    onSync: () -> Unit,
-    onToggleMode: () -> Unit,
     onNavigateEditorPath: (String) -> Unit,
-    onSettings: () -> Unit,
-    onBackWorld: (() -> Unit)?,
-    onHomeWorld: (() -> Unit)?,
     onToggleExpanded: (String) -> Unit,
     onAddChild: (EditorTaskUi) -> Unit,
     onDelete: (String) -> Unit,
@@ -599,7 +650,6 @@ private fun EditorWorldPage(
     mono: FontFamily,
     modifier: Modifier,
 ) = Column(modifier) {
-    RailTopBar(uiState, onSync, onToggleMode, onSettings, onBackWorld, onHomeWorld)
     RailEditorPathInput(
         path = uiState.editorLocationPath,
         error = uiState.editorPathError,
@@ -647,13 +697,32 @@ private fun groupThousands(value: Int): String {
  * low-frequency top zone while the task list keeps the bottom, thumb-reachable.
  */
 @Composable
-private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily) {
+private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily, effects: RailEffects?) {
     val rankLabel = rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+    val targetProgress = rankProgress.progress.coerceIn(0f, 1f)
+    // effects == null means performance mode: draw the raw value, no animations at all.
+    val animatedSweep by animateFloatAsState(targetProgress, tween(800, easing = FastOutSlowInEasing), label = "rankSweep")
+    val sweep = if (effects == null) targetProgress else animatedSweep
+    val pulse = remember { Animatable(1f) }
+    if (effects != null) {
+        LaunchedEffect(effects.completion.arrivalTick) {
+            if (effects.completion.arrivalTick > 0) {
+                pulse.animateTo(1.035f, tween(120, easing = FastOutSlowInEasing))
+                pulse.animateTo(1f, spring(stiffness = Spring.StiffnessLow))
+            }
+        }
+    }
     Column(
         Modifier.fillMaxWidth().elementScrim().padding(top = 6.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(148.dp)
+                .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
+                .onGloballyPositioned { coords -> effects?.ringCenter = coords.boundsInRoot().center },
+            contentAlignment = Alignment.Center,
+        ) {
             Canvas(Modifier.size(148.dp)) {
                 val stroke = 10.dp.toPx()
                 val diameter = size.minDimension - stroke
@@ -671,7 +740,7 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
                 drawArc(
                     color = railRarityColor(TaskRarity.RARE),
                     startAngle = -90f,
-                    sweepAngle = 360f * rankProgress.progress.coerceIn(0f, 1f),
+                    sweepAngle = 360f * sweep,
                     useCenter = false,
                     topLeft = topLeft,
                     size = arcSize,
@@ -940,14 +1009,27 @@ private fun RailEditorTree(
 ) {
     val laneStep = 34.dp
     val baseLaneOffset = 25.dp
-    val activeEdges = remember(uiState.editorItems, uiState.currentTaskPathIds) {
+    val perfMode = uiState.settings.performanceMode
+    // Performance mode: connector geometry is never computed, not merely hidden.
+    val activeEdges = if (perfMode) emptySet() else remember(uiState.editorItems, uiState.currentTaskPathIds) {
         activeEdgeChildIds(uiState.editorItems, uiState.currentTaskPathIds)
     }
-    val connectorMap = remember(uiState.editorItems, activeEdges) {
+    val connectorMap = if (perfMode) emptyMap() else remember(uiState.editorItems, activeEdges) {
         buildConnectorMap(uiState.editorItems, activeEdges)
     }
-    val listState = rememberLazyListState()
-    LaunchedEffect(uiState.focusedEditorRootId, uiState.editorItems.size) {
+    // Scope the whole list to the world it renders. Without this, switching worlds reuses the
+    // same LazyColumn and animateItem cross-fades the OLD tree's rows against the new world's
+    // for a split second — the disorienting "whole original tree flashes" bug. A fresh list
+    // per world swaps instantly; expand/collapse within a world still animates.
+    key(uiState.focusedEditorRootId) {
+    // Born already scrolled to the bottom anchor: scrolling there after the first frame flashes
+    // the top of the tree for a frame when returning to a world taller than the viewport.
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = uiState.editorItems.lastIndex.coerceAtLeast(0),
+    )
+    // Re-anchor only when the list first fills (app startup inside this world) — NOT on every
+    // size change, otherwise expanding/collapsing a folder yanks the view to the bottom.
+    LaunchedEffect(uiState.editorItems.isNotEmpty()) {
         if (uiState.editorItems.isNotEmpty()) listState.scrollToItem(uiState.editorItems.lastIndex)
     }
 
@@ -980,7 +1062,7 @@ private fun RailEditorTree(
             val isFocusedRoot = uiState.focusedEditorRootId == row.item.id
             val rowSegments = connectorMap[index].orEmpty()
             val elbowActive = row.item.id in activeEdges
-            val connectorModifier = Modifier.drawBehind {
+            val connectorModifier = if (perfMode) Modifier else Modifier.drawBehind {
                 // Inactive structural lines sit quietly in the background; the active path to the
                 // current task is drawn brighter and thicker so it clearly stands out.
                 val idleStroke = 1.5.dp.toPx()
@@ -1017,9 +1099,18 @@ private fun RailEditorTree(
                     drawLine(color, Offset(laneX(row.depth), centerY), Offset(laneX(row.depth - 1), centerY), width)
                 }
             }
+            // Expanding a folder inserts/removes rows in the data; animateItem fades new rows
+            // in and slides surviving rows to their new slots instead of jumping.
+            val itemModifier = if (perfMode) Modifier else Modifier.animateItem(
+                fadeInSpec = tween(180, easing = LinearOutSlowInEasing),
+                placementSpec = tween(220, easing = FastOutSlowInEasing),
+                fadeOutSpec = tween(120),
+            )
+            val completedAlphaTarget = if (row.isCompleted) 0.55f else 1f
+            val completedAlpha = if (perfMode) completedAlphaTarget else animateFloatAsState(completedAlphaTarget, tween(250), label = "rowDim").value
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().elementScrim().alpha(if (row.isCompleted) 0.55f else 1f).padding(top = 12.dp, bottom = 12.dp),
+                modifier = itemModifier.fillMaxWidth().elementScrim().alpha(completedAlpha).padding(top = 12.dp, bottom = 12.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1139,7 +1230,14 @@ private fun RailEditorTree(
                                 fontSize = 10.sp,
                             )
                         }
-                        if (row.canExpand) Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = 13.sp)
+                        if (row.canExpand) {
+                            if (perfMode) {
+                                Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = 13.sp)
+                            } else {
+                                val chevronRotation by animateFloatAsState(if (row.item.isExpanded) -90f else 0f, tween(180), label = "chevron")
+                                Text("▸", color = RailColors.dim, fontSize = 13.sp, modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
+                            }
+                        }
                     }
                 }
                 Row(
@@ -1174,6 +1272,7 @@ private fun RailEditorTree(
                 }
             }
         }
+    }
     }
 }
 }
@@ -1404,11 +1503,28 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RailSettingsSheet(rankTargetMmr: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
+private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, onUpdatePerformanceMode: (Boolean) -> Unit, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
     var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Settings", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Performance mode", color = RailColors.text, fontFamily = sans, fontSize = 14.sp)
+                    Text("Disables animations and decorative visuals", color = RailColors.faint, fontFamily = sans, fontSize = 12.sp)
+                }
+                Switch(
+                    checked = performanceMode,
+                    onCheckedChange = onUpdatePerformanceMode,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = RailColors.bg,
+                        checkedTrackColor = RailColors.green,
+                        uncheckedThumbColor = RailColors.dim,
+                        uncheckedTrackColor = RailColors.field,
+                        uncheckedBorderColor = RailColors.fieldBorder,
+                    ),
+                )
+            }
             Text("Rank target MMR", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
             OutlinedTextField(value = value, onValueChange = { value = it.filter(Char::isDigit) }, label = { Text("Target") }, singleLine = true, colors = railFieldColors())
             OutlinedButton(onClick = onOpenHints, modifier = Modifier.fillMaxWidth()) { Text("Hints", color = RailColors.text) }

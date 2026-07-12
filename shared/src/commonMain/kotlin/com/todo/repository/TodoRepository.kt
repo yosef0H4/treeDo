@@ -10,6 +10,7 @@ import com.todo.model.DAY_ROOT_TITLE
 import com.todo.model.DEFAULT_ICON
 import com.todo.model.DEFAULT_RANK_TARGET_MMR
 import com.todo.model.NodeKind
+import com.todo.model.ROOT_IDS_IN_EDITOR_ORDER
 import com.todo.model.Rank
 import com.todo.model.RankingProfile
 import com.todo.model.TaskRarity
@@ -27,6 +28,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         private const val PROFILE_MMR_KEY = "profile_mmr"
         private const val PROFILE_UPDATED_AT_KEY = "profile_updated_at"
         private const val SETTINGS_RANK_TARGET_KEY = "settings_rank_target_mmr"
+        private const val SETTINGS_PERFORMANCE_MODE_KEY = "settings_performance_mode"
         private const val SETTINGS_UPDATED_AT_KEY = "settings_updated_at"
     }
 
@@ -34,40 +36,64 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         db.todoQueries.selectActiveItems()
             .asFlow()
             .mapToList(Dispatchers.Default)
-            .map { rows -> TaskTree.ensureRoots(rows.map { it.toDomain() }) }
+            .map { rows ->
+                val items = rows.map { it.toDomain() }
+                // Every write path already persists post-recompute state; only pay for the full
+                // ensureRoots walk when the structural invariants are actually violated.
+                if (hasRootInvariants(items)) items else TaskTree.ensureRoots(items)
+            }
+
+    private fun hasRootInvariants(items: List<TodoItem>): Boolean {
+        val rootIds = ROOT_IDS_IN_EDITOR_ORDER
+        var rootsFound = 0
+        for (item in items) {
+            if (item.id in rootIds) {
+                if (item.parentId != null) return false
+                rootsFound++
+            } else if (item.parentId == null) {
+                return false
+            }
+        }
+        return rootsFound == rootIds.size
+    }
 
     override suspend fun getById(id: String): TodoItem? = withContext(Dispatchers.Default) {
         db.todoQueries.selectById(id).executeAsOneOrNull()?.toDomain()
     }
 
     override suspend fun replaceAll(items: List<TodoItem>) = withContext(Dispatchers.Default) {
-        db.transaction {
-            items.forEach { upsertRaw(it) }
-        }
+        writeChanged(getAllItems(), items)
     }
 
     override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
-        val current = TaskTree.ensureRoots(getAllItems())
+        val stored = getAllItems()
+        val current = TaskTree.ensureRoots(stored)
         val parent = item.parentId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
         if (parent?.kind == NodeKind.TASK) return@withContext
         if (item.kind == NodeKind.TASK && current.any { it.parentId == item.id && !it.deleted }) return@withContext
         if (TaskTree.hasSiblingTitle(current, item.parentId, item.title, excludingId = item.id)) return@withContext
         val merged = current.filterNot { it.id == item.id } + item
-        val recomputed = TaskTree.recompute(merged)
-        recomputed.forEach { upsertRaw(it) }
+        writeChanged(stored, TaskTree.recompute(merged))
     }
 
     override suspend fun softDeleteSubtree(id: String, now: Long) = withContext(Dispatchers.Default) {
-        val current = TaskTree.ensureRoots(getAllItems())
+        val stored = getAllItems()
+        val current = TaskTree.ensureRoots(stored)
         val ids = TaskTree.subtreeIds(current, id)
-        current.forEach { item ->
-            if (item.id in ids) {
-                upsertRaw(item.copy(deleted = true, updatedAt = now))
-            }
-        }
+        val removed = current.filter { it.id in ids }.map { it.copy(deleted = true, updatedAt = now) }
         val parentId = current.firstOrNull { it.id == id }?.parentId
         val survivors = current.filter { it.id !in ids }.map { if (it.id == parentId) it.copy(updatedAt = now) else it }
-        TaskTree.recompute(survivors).forEach { upsertRaw(it) }
+        writeChanged(stored, TaskTree.recompute(survivors) + removed)
+    }
+
+    /** Writes only rows that differ from what is already stored, in one transaction. */
+    private fun writeChanged(stored: List<TodoItem>, desired: List<TodoItem>) {
+        val storedById = stored.associateBy { it.id }
+        val changed = desired.filter { storedById[it.id] != it }
+        if (changed.isEmpty()) return
+        db.transaction {
+            changed.forEach { upsertRaw(it) }
+        }
     }
 
     override suspend fun getAllItems(): List<TodoItem> = withContext(Dispatchers.Default) {
@@ -108,20 +134,21 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
     override suspend fun getSettings(): AppSettings = withContext(Dispatchers.Default) {
         val rankTarget = db.todoQueries.getSyncMeta(SETTINGS_RANK_TARGET_KEY).executeAsOneOrNull()?.toIntOrNull()
             ?: DEFAULT_RANK_TARGET_MMR
+        val performanceMode = db.todoQueries.getSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY).executeAsOneOrNull()?.toBooleanStrictOrNull() ?: false
         val updatedAt = db.todoQueries.getSyncMeta(SETTINGS_UPDATED_AT_KEY).executeAsOneOrNull()?.toLongOrNull() ?: 0L
-        AppSettings(rankTargetMmr = rankTarget, updatedAt = updatedAt)
+        AppSettings(rankTargetMmr = rankTarget, performanceMode = performanceMode, updatedAt = updatedAt)
     }
 
     override suspend fun setSettings(settings: AppSettings): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta(SETTINGS_RANK_TARGET_KEY, settings.rankTargetMmr.toString())
+        db.todoQueries.upsertSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY, settings.performanceMode.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_UPDATED_AT_KEY, settings.updatedAt.toString())
     }
 
     override suspend fun ensureDayRoot() = withContext(Dispatchers.Default) {
         val now = Clock.System.now().toEpochMilliseconds()
         val items = db.todoQueries.selectAllIncludingDeleted().executeAsList().map { it.toDomain() }
-        val ensured = TaskTree.ensureRoots(items, now)
-        ensured.forEach { upsertRaw(it) }
+        writeChanged(items, TaskTree.ensureRoots(items, now))
     }
 
     private fun upsertRaw(item: TodoItem) {

@@ -236,6 +236,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 selectedItemId = rootId
                 viewModel.setFocusedEditorRoot(rootId)
             },
+            onUndo = viewModel::undo,
+            onRedo = viewModel::redo,
         ),
     ) {
         Text("Todo TUI", textStyle = TextStyle.Bold, color = HeaderColor)
@@ -353,8 +355,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 textStyle = TextStyle.Italic,
             )
             InputMode.Browsing -> Text(
-                if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  g settings  s sync  q quit"
-                else "↑/k ↓/j select  Enter open folder/edit task  Esc up  Home root  p path  1 month 2 week 3 day  a add child  x expand  m switch  q quit",
+                if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  u undo  r redo  g settings  s sync  q quit"
+                else "↑/k ↓/j select  Enter open folder/edit task  Esc up  Home root  p path  1 month 2 week 3 day  a add child  x expand  u undo  r redo  m switch  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
             )
