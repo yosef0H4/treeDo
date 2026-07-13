@@ -441,10 +441,15 @@ private fun RailMainSwipeRow(
                         when (value) {
                             SwipeToDismissBoxValue.StartToEnd -> {
                                 if (effects != null && completionOrigin != null) {
-                                    effects.launchCompletion(completionOrigin, rarityColor, density)
-                                    // Keep the task occurrence and its score unchanged while its
-                                    // points are visibly travelling; commit as they reach the ring.
-                                    delay(COMPLETION_EFFECT_DURATION_MILLIS)
+                                    effects.launchCompletion(
+                                        completionOrigin,
+                                        rarityColor,
+                                        density,
+                                        completionParticleCount(row.basePoints),
+                                    )
+                                    // Commit the score right after the scatter pop, before any spark
+                                    // lands — the ring withholds the delta and releases it per spark.
+                                    delay(COMPLETION_COMMIT_DELAY_MILLIS)
                                 }
                                 onMarkSuccess(row.item)
                             }
@@ -709,14 +714,24 @@ private fun rankAccent(rank: Rank): Color = when (rank) {
 private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: FontFamily, effects: RailEffects?) {
     val rankLabel = rankProgress.rank.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
     val targetProgress = rankProgress.progress.coerceIn(0f, 1f)
+    // The ring withholds newly-earned progress until each spark lands, then releases its share,
+    // so the sweep ticks up spark-by-spark (like an XP bar) instead of gliding up all at once.
+    var settledProgress by remember { androidx.compose.runtime.mutableFloatStateOf(targetProgress) }
+    val fraction = effects?.completion?.arrivedFraction ?: 1f
+    // A rank-up wrap or a point loss moves the target below where we've settled; never animate
+    // backwards through it — snap the baseline to the real value.
+    if (targetProgress < settledProgress) settledProgress = targetProgress
+    if (fraction >= 1f) settledProgress = targetProgress
+    val heldTarget = settledProgress + (targetProgress - settledProgress) * fraction
     // effects == null means performance mode: draw the raw value, no animations at all.
-    val animatedSweep by animateFloatAsState(targetProgress, tween(800, easing = FastOutSlowInEasing), label = "rankSweep")
+    // A short tween makes each spark's release a visible tick rather than one long glide.
+    val animatedSweep by animateFloatAsState(heldTarget, tween(120, easing = FastOutSlowInEasing), label = "rankSweep")
     val sweep = if (effects == null) targetProgress else animatedSweep
     val pulse = remember { Animatable(1f) }
     if (effects != null) {
         LaunchedEffect(effects.completion.arrivalTick) {
             if (effects.completion.arrivalTick > 0) {
-                pulse.animateTo(1.035f, tween(120, easing = FastOutSlowInEasing))
+                pulse.animateTo(1.012f, tween(90, easing = FastOutSlowInEasing))
                 pulse.animateTo(1f, spring(stiffness = Spring.StiffnessLow))
             }
         }

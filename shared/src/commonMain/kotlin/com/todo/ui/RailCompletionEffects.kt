@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -22,13 +23,25 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-private const val PARTICLES_PER_BURST = 12
 private const val SEED_STRIDE = 5
 private const val FLIGHT_MILLIS = 650f
-private const val MAX_DELAY_MILLIS = 320f
+private const val MAX_DELAY_MILLIS = 700f
 private const val SCATTER_PHASE = 0.22f
 private const val START_UNSET = Long.MIN_VALUE
-internal const val COMPLETION_EFFECT_DURATION_MILLIS = 970L
+internal const val COMPLETION_EFFECT_DURATION_MILLIS = 1_350L
+/**
+ * When the earned score commits: just after the scatter pop, well BEFORE the first spark lands
+ * (650ms). The ring withholds the committed delta while arrivedFraction is still 0 and releases
+ * it spark-by-spark — committing later would race the arrivals and dump it all at once.
+ */
+internal const val COMPLETION_COMMIT_DELAY_MILLIS = 250L
+
+/**
+ * How many sparks a completed task throws, scaled by its point value like Minecraft XP orbs:
+ * a zero-point (COMMON) task still shows a small handful, higher-point tasks throw more.
+ */
+internal fun completionParticleCount(basePoints: Int): Int =
+    if (basePoints <= 0) 3 else (4 + basePoints / 20).coerceIn(4, 30)
 
 /**
  * One task-completion burst: a handful of sparks in the task's rarity color that scatter from
@@ -40,12 +53,16 @@ internal class ParticleBurst(
     val end: Offset,
     val color: Color,
     val density: Float,
+    val particleCount: Int,
 ) {
     var startNanos: Long = START_UNSET
 
+    /** Number of this burst's sparks that have reached the ring — advanced by the frame loop. */
+    var arrivedCount: Int = 0
+
     // Per particle: angle, speed factor, bezier jitter, launch delay fraction, size factor.
-    val seeds: FloatArray = FloatArray(PARTICLES_PER_BURST * SEED_STRIDE).also { s ->
-        for (i in 0 until PARTICLES_PER_BURST) {
+    val seeds: FloatArray = FloatArray(particleCount * SEED_STRIDE).also { s ->
+        for (i in 0 until particleCount) {
             val base = i * SEED_STRIDE
             s[base] = Random.nextFloat() * (2f * PI.toFloat())
             s[base + 1] = 0.5f + Random.nextFloat() * 0.5f
@@ -63,20 +80,64 @@ internal class CompletionEffectState {
     var frameNanos by mutableLongStateOf(0L)
     var overlayOriginInRoot: Offset = Offset.Zero
 
-    /** Bumped once per burst when its sparks reach the ring — drives the ring's arrival pulse. */
+    /** Bumped once per spark as it reaches the ring — drives the ring's per-particle pulse. */
     var arrivalTick by mutableIntStateOf(0)
         private set
 
-    fun launch(start: Offset, end: Offset, color: Color, density: Float) {
-        bursts.add(ParticleBurst(start, end, color, density))
+    /**
+     * Share of the current in-flight session's sparks that have landed, 0f..1f. Rests at 1f
+     * while idle. The ring reads this to release its earned progress spark-by-spark, so a big
+     * point gain visibly ticks up like an XP bar instead of jumping all at once.
+     */
+    var arrivedFraction by mutableFloatStateOf(1f)
+        private set
+
+    // Sparks in flight across all live bursts (a session spans overlapping completions).
+    private var sessionTotal = 0
+    private var sessionArrived = 0
+
+    fun launch(start: Offset, end: Offset, color: Color, density: Float, particleCount: Int) {
+        if (bursts.isEmpty()) {
+            sessionTotal = 0
+            sessionArrived = 0
+        }
+        sessionTotal += particleCount
+        arrivedFraction = if (sessionTotal == 0) 1f else sessionArrived.toFloat() / sessionTotal
+        bursts.add(ParticleBurst(start, end, color, density, particleCount))
+    }
+
+    /** Count sparks that have just landed this frame and release the corresponding progress. */
+    internal fun updateArrivals(now: Long) {
+        var newlyArrived = 0
+        bursts.forEach { burst ->
+            if (burst.startNanos == START_UNSET) return@forEach
+            val elapsedMs = (now - burst.startNanos) / 1_000_000f
+            var landed = 0
+            for (i in 0 until burst.particleCount) {
+                val arrivalMs = burst.seeds[i * SEED_STRIDE + 3] * MAX_DELAY_MILLIS + FLIGHT_MILLIS
+                if (elapsedMs >= arrivalMs) landed++
+            }
+            if (landed > burst.arrivedCount) {
+                newlyArrived += landed - burst.arrivedCount
+                burst.arrivedCount = landed
+            }
+        }
+        if (newlyArrived > 0) {
+            sessionArrived += newlyArrived
+            arrivalTick += newlyArrived
+            if (sessionTotal > 0) arrivedFraction = (sessionArrived.toFloat() / sessionTotal).coerceIn(0f, 1f)
+        }
     }
 
     internal fun retireFinished(now: Long) {
-        var arrived = false
         bursts.removeAll { burst ->
-            (burst.startNanos != START_UNSET && now - burst.startNanos >= burst.totalNanos).also { if (it) arrived = true }
+            burst.startNanos != START_UNSET && now - burst.startNanos >= burst.totalNanos
         }
-        if (arrived) arrivalTick++
+        if (bursts.isEmpty()) {
+            sessionTotal = 0
+            sessionArrived = 0
+            arrivedFraction = 1f
+        }
     }
 }
 
@@ -91,6 +152,7 @@ internal fun CompletionEffectOverlay(state: CompletionEffectState, modifier: Mod
         while (state.bursts.isNotEmpty()) {
             withFrameNanos { now ->
                 state.bursts.forEach { if (it.startNanos == START_UNSET) it.startNanos = now }
+                state.updateArrivals(now)
                 state.retireFinished(now)
                 state.frameNanos = now
             }
@@ -111,7 +173,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBurst(burst: Pa
     if (burst.startNanos == START_UNSET) return
     val elapsedMs = (now - burst.startNanos) / 1_000_000f
     val toEnd = burst.end - burst.start
-    for (i in 0 until PARTICLES_PER_BURST) {
+    for (i in 0 until burst.particleCount) {
         val base = i * SEED_STRIDE
         val angle = burst.seeds[base]
         val speed = burst.seeds[base + 1]
@@ -159,7 +221,7 @@ internal class RailEffects {
         return bounds.center
     }
 
-    fun launchCompletion(startInRoot: Offset?, color: Color, density: Float) {
+    fun launchCompletion(startInRoot: Offset?, color: Color, density: Float, particleCount: Int) {
         val start = startInRoot ?: return
         // Ring scrolled away (or not yet placed): send the sparks off the top edge instead.
         val overlayOrigin = completion.overlayOriginInRoot
@@ -169,6 +231,7 @@ internal class RailEffects {
             end = endInRoot - overlayOrigin,
             color = color,
             density = density,
+            particleCount = particleCount,
         )
     }
 }
