@@ -379,33 +379,79 @@ private fun RailEditorPathInput(path: String, error: String?, onSubmit: (String)
     )
 }
 
+/** Main-screen views: the merged nearest-deadline list, plus one view per cadence root. */
+private data class MainView(val key: String, val title: String, val rootId: String?)
+
+private val MAIN_VIEWS = listOf(
+    MainView("next", "Next", null),
+    MainView("daily", "Daily", DAY_ROOT_ID),
+    MainView("weekly", "Weekly", WEEK_ROOT_ID),
+    MainView("monthly", "Monthly", MONTH_ROOT_ID),
+)
+
+/**
+ * One view at a time: the rank ring keeps the low-frequency top zone while the task list and
+ * the view switcher sit at the bottom / right edge, in thumb reach. The default "Next" view is
+ * the nearest-deadline leaves across the whole tree, so the screen answers "what's next"
+ * without picking a cadence bucket first.
+ */
 @Composable
 private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily, effects: RailEffects?) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "rank") { RailRankModule(uiState.rankProgress, serif, mono, effects) }
-        fun section(key: String, title: String, rootId: String?, rows: List<MainTaskUi>) {
-            item(key = "header-$key") {
+    var selectedView by rememberSaveable { mutableStateOf(MAIN_VIEWS.first().key) }
+    val view = MAIN_VIEWS.first { it.key == selectedView }
+    val rows = if (view.rootId == null) uiState.sharedItems else uiState.rootMainItems[view.rootId].orEmpty()
+    Column(Modifier.fillMaxSize()) {
+        RailRankModule(uiState.rankProgress, serif, mono, effects)
+        Spacer(Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 20.dp, bottom = 4.dp),
+                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(title, color = RailColors.dim, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    rootId?.let { id ->
+                    Text(view.title, color = RailColors.dim, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    view.rootId?.let { id ->
                         IconButton(onClick = { onOpenRoot(id) }) {
-                            Icon(Icons.Default.Edit, "Edit $title tree", tint = RailColors.dim)
+                            Icon(Icons.Default.Edit, "Edit ${view.title} tree", tint = RailColors.dim)
                         }
                     }
                 }
+                if (rows.isEmpty()) {
+                    Text("No ${view.title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+                }
+                rows.forEach { row ->
+                    key("${view.key}:${row.item.id}:${row.item.nextDueAt}") {
+                        RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
+                    }
+                }
             }
-            if (rows.isEmpty()) item(key = "empty-$key") { Text("No ${title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)) }
-            items(rows, key = { "$key:${it.item.id}:${it.item.nextDueAt}" }) { row ->
-                RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
-            }
+            RailMainViewSwitcher(selectedView, mono, onSelect = { selectedView = it })
         }
-        section("shared", "Shared", null, uiState.sharedItems)
-        section("daily", "Daily", DAY_ROOT_ID, uiState.rootMainItems[DAY_ROOT_ID].orEmpty())
-        section("weekly", "Weekly", WEEK_ROOT_ID, uiState.rootMainItems[WEEK_ROOT_ID].orEmpty())
-        section("monthly", "Monthly", MONTH_ROOT_ID, uiState.rootMainItems[MONTH_ROOT_ID].orEmpty())
+    }
+}
+
+/** Vertical view switcher hugging the right edge, in the resting-thumb zone. */
+@Composable
+private fun RailMainViewSwitcher(selectedKey: String, mono: FontFamily, onSelect: (String) -> Unit) {
+    Column(
+        Modifier.padding(end = 6.dp, bottom = 14.dp).elementScrim(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        MAIN_VIEWS.forEach { view ->
+            val selected = view.key == selectedKey
+            Text(
+                view.title.lowercase(),
+                color = if (selected) RailColors.text else RailColors.faint,
+                fontFamily = mono,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onSelect(view.key) }
+                    .background(if (selected) RailColors.rail.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+            )
+        }
     }
 }
 

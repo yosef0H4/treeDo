@@ -165,14 +165,14 @@ capture_swipe_result() {
     rendered_width=800
     rendered_height=600
   fi
-  # The shared view intentionally reserves room for rank and four nearest tasks;
-  # Task2 is the second visible shared row in the deterministic seed.
-  swipe_y=$((rendered_height - 120))
+  # The Next view bottom-anchors its rows above the bottom bar; the E2E leaf is the
+  # second-from-bottom of the three visible rows (row pitch ~103px at this size).
+  swipe_y=$((rendered_height - 225))
   swipe_start_x=$((rendered_width / 2 - 45))
   swipe_end_x=$((rendered_width - 35))
 
-  # Coordinates are relative to Todo's own window, not the desktop. E2E leaf is the
-  # second visible shared row in the deterministic seed at this window size.
+  # Coordinates are relative to Todo's own window, not the desktop. The drag may pass
+  # over the view switcher, which is fine — the row owns the pointer once dragging.
   xdotool mousemove --window "$WINDOW_ID" "$swipe_start_x" "$swipe_y"
   xdotool mousedown 1
   for fraction in 1 2 3 4 5; do
