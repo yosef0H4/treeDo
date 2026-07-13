@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,6 +73,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -136,6 +138,7 @@ import com.todo.model.RankProgress
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import com.todo.ui.theme.RailColors
 import com.todo.ui.theme.RailEditorTokens
@@ -150,6 +153,8 @@ import com.todo.viewmodel.BASE_EDITOR_WORLD_KEY
 import com.todo.viewmodel.MainTaskUi
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.UiState
+import com.todo.viewmodel.TaskLocationUi
+import com.todo.viewmodel.TaskNameUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -182,7 +187,7 @@ private data class EditorDialogState(
 )
 
 private sealed class RailSheet {
-    data class Edit(val state: EditorDialogState) : RailSheet()
+    data class Edit(val state: EditorDialogState, val quickAdd: Boolean = false) : RailSheet()
     object Settings : RailSheet()
     object Hints : RailSheet()
 }
@@ -211,12 +216,13 @@ fun TodoScreen(
     onMarkSkip: (TodoItem) -> Unit,
     onToggleExpanded: (String) -> Unit,
     onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?, Boolean?, Int?) -> Unit,
-    onUpdateItem: (TodoItem, String, NodeKind, String, Int?, TaskRarity?, Boolean?, Boolean, Int?) -> Unit,
+    onUpdateItem: (TodoItem, String?, String, NodeKind, String, Int?, TaskRarity?, Boolean?, Boolean, Int?) -> Unit,
     onDeleteItem: (String) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     onSetRotationChild: (String, String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
     onUpdatePerformanceMode: (Boolean) -> Unit,
+    onRememberQuickAddParent: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onSetFocusedEditorRoot: (String?) -> Unit,
@@ -297,6 +303,17 @@ fun TodoScreen(
                             onSetFocusedEditorRoot(null)
                         }
                     } else null,
+                    onQuickAdd = {
+                        val parent = uiState.taskLocations.firstOrNull { it.id == uiState.lastQuickAddParentId }
+                            ?: uiState.taskLocations.firstOrNull { it.id == DAY_ROOT_ID }
+                        val parentId = parent?.id ?: DAY_ROOT_ID
+                        val cadence = when {
+                            parent?.path?.startsWith("monthly") == true -> RootCadence.MONTHLY
+                            parent?.path?.startsWith("weekly") == true -> RootCadence.WEEKLY
+                            else -> RootCadence.DAILY
+                        }
+                        activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", parent?.icon ?: DEFAULT_ICON, NodeKind.TASK, null, null, cadence, null, null), quickAdd = true)
+                    },
                     onUndo = onUndo,
                     onRedo = onRedo,
                 )
@@ -320,6 +337,8 @@ fun TodoScreen(
         when (val sheet = activeSheet) {
             is RailSheet.Edit -> RailEditSheet(
                 state = sheet.state,
+                locations = uiState.taskLocations,
+                taskNames = uiState.taskNames,
                 timeInputMode = config.timeInputMode,
                 openTimePicker = openTimePicker,
                 onDismiss = { activeSheet = null },
@@ -334,8 +353,12 @@ fun TodoScreen(
                     activeSheet = null
                 },
                 onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, explicitVanished, explicitDay, rotationChildId, deleteChildren ->
-                    if (item == null) onAddItem(parentId ?: DAY_ROOT_ID, kind, title, icon, explicitMinutes, explicitRarity, explicitVanished, explicitDay)
-                    else onUpdateItem(item, title, kind, icon, explicitMinutes, explicitRarity, explicitVanished, deleteChildren, explicitDay)
+                    if (item == null) {
+                        val destination = parentId ?: DAY_ROOT_ID
+                        onAddItem(destination, kind, title, icon, explicitMinutes, explicitRarity, explicitVanished, explicitDay)
+                        if (sheet.quickAdd) onRememberQuickAddParent(destination)
+                    }
+                    else onUpdateItem(item, parentId, title, kind, icon, explicitMinutes, explicitRarity, explicitVanished, deleteChildren, explicitDay)
                     if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
                         onSetRotationChild(item.id, rotationChildId)
                     }
@@ -382,6 +405,11 @@ private fun RailEditorPathInput(path: String, error: String?, onSubmit: (String)
 /** Main-screen views: the merged nearest-deadline list, plus one view per cadence root. */
 private data class MainView(val key: String, val title: String, val rootId: String?)
 
+// The main projection surfaces at most four leaves; reserving that many row slots keeps the
+// switcher pinned to one spot instead of drifting up and down with the task count.
+private const val MAIN_VISIBLE_ROWS = 4
+private val MAIN_ROW_HEIGHT = 100.dp
+
 private val MAIN_VIEWS = listOf(
     MainView("next", "Next", null),
     MainView("daily", "Daily", DAY_ROOT_ID),
@@ -390,10 +418,11 @@ private val MAIN_VIEWS = listOf(
 )
 
 /**
- * One view at a time: the rank ring keeps the low-frequency top zone while the task list and
- * the view switcher sit at the bottom / right edge, in thumb reach. The default "Next" view is
- * the nearest-deadline leaves across the whole tree, so the screen answers "what's next"
- * without picking a cadence bucket first.
+ * One view at a time: the rank ring keeps the low-frequency top zone, while the horizontal view
+ * switcher and task list sit low in thumb reach. The list occupies a fixed-height slot with rows
+ * anchored to its bottom, so the switcher stays in one place no matter how many tasks are showing.
+ * The default "Next" view is the nearest-deadline leaves across the whole tree, so the screen
+ * answers "what's next" without picking a cadence bucket first.
  */
 @Composable
 private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily, effects: RailEffects?) {
@@ -403,40 +432,32 @@ private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit
     Column(Modifier.fillMaxSize()) {
         RailRankModule(uiState.rankProgress, serif, mono, effects)
         Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f).padding(bottom = 8.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(view.title, color = RailColors.dim, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    view.rootId?.let { id ->
-                        IconButton(onClick = { onOpenRoot(id) }) {
-                            Icon(Icons.Default.Edit, "Edit ${view.title} tree", tint = RailColors.dim)
-                        }
-                    }
-                }
-                if (rows.isEmpty()) {
-                    Text("No ${view.title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-                }
-                rows.forEach { row ->
-                    key("${view.key}:${row.item.id}:${row.item.nextDueAt}") {
-                        RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
-                    }
+        RailMainViewSwitcher(selectedView, view.rootId, mono, onSelect = { selectedView = it }, onOpenRoot = onOpenRoot)
+        Column(
+            // Reserve four row slots so the switcher holds one spot; heightIn (not a hard height)
+            // lets unusually tall rows grow instead of squeezing the bottom row.
+            Modifier.fillMaxWidth().heightIn(min = MAIN_ROW_HEIGHT * MAIN_VISIBLE_ROWS).padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            if (rows.isEmpty()) {
+                Text("No ${view.title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+            }
+            rows.forEach { row ->
+                key("${view.key}:${row.item.id}:${row.item.nextDueAt}") {
+                    RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
                 }
             }
-            RailMainViewSwitcher(selectedView, mono, onSelect = { selectedView = it })
         }
     }
 }
 
-/** Vertical view switcher hugging the right edge, in the resting-thumb zone. */
+/** Horizontal view switcher beneath the rank ring; the active view's tree gets an edit affordance. */
 @Composable
-private fun RailMainViewSwitcher(selectedKey: String, mono: FontFamily, onSelect: (String) -> Unit) {
-    Column(
-        Modifier.padding(end = 6.dp, bottom = 14.dp).elementScrim(),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+private fun RailMainViewSwitcher(selectedKey: String, selectedRootId: String?, mono: FontFamily, onSelect: (String) -> Unit, onOpenRoot: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         MAIN_VIEWS.forEach { view ->
             val selected = view.key == selectedKey
@@ -444,13 +465,19 @@ private fun RailMainViewSwitcher(selectedKey: String, mono: FontFamily, onSelect
                 view.title.lowercase(),
                 color = if (selected) RailColors.text else RailColors.faint,
                 fontFamily = mono,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
                     .clickable { onSelect(view.key) }
                     .background(if (selected) RailColors.rail.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
             )
+        }
+        Spacer(Modifier.weight(1f))
+        selectedRootId?.let { id ->
+            IconButton(onClick = { onOpenRoot(id) }) {
+                Icon(Icons.Default.Edit, "Edit tree", tint = RailColors.dim)
+            }
         }
     }
 }
@@ -561,6 +588,7 @@ private fun RailBottomBar(
     onToggleMode: () -> Unit,
     onBackWorld: (() -> Unit)?,
     onHomeWorld: (() -> Unit)?,
+    onQuickAdd: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
 ) {
@@ -593,6 +621,9 @@ private fun RailBottomBar(
             }
         }
         Spacer(Modifier.weight(1f))
+        IconButton(onClick = onQuickAdd, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Default.Add, "Quick add task", tint = RailColors.green, modifier = Modifier.size(30.dp))
+        }
         IconButton(onClick = onUndo, enabled = uiState.canUndo, modifier = Modifier.size(56.dp)) {
             Icon(Tabler.Outline.ArrowBackUp, "Undo", tint = if (uiState.canUndo) RailColors.text else RailColors.faint, modifier = Modifier.size(28.dp))
         }
@@ -1348,8 +1379,86 @@ private fun RailEditorTree(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun RailLocationAutocomplete(
+    locations: List<TaskLocationUi>,
+    movingItem: TodoItem?,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onResolvedChange: (Boolean) -> Unit,
+    mono: FontFamily,
+) {
+    val byId = locations.associateBy { it.id }
+    val selectedPath = byId[selectedId]?.path.orEmpty()
+    var query by remember(movingItem?.id, selectedId) { mutableStateOf(selectedPath) }
+    var showSuggestions by remember(movingItem?.id) { mutableStateOf(false) }
+    fun isInsideMovingSubtree(location: TaskLocationUi): Boolean {
+        val movingId = movingItem?.id ?: return false
+        var cursor: TaskLocationUi? = location
+        val visited = mutableSetOf<String>()
+        while (cursor != null && visited.add(cursor.id)) {
+            if (cursor.id == movingId) return true
+            cursor = cursor.parentId?.let(byId::get)
+        }
+        return false
+    }
+    val normalizedQuery = query.trim().trim('/')
+    val tokens = normalizedQuery.split(Regex("[\\s/]+")).filter(String::isNotBlank)
+    val candidates = locations.asSequence()
+        .filterNot(::isInsideMovingSubtree)
+        .filter { tokens.isEmpty() || tokens.all { token -> it.path.contains(token, ignoreCase = true) } }
+        .sortedWith(
+            compareByDescending<TaskLocationUi> { it.path.equals(normalizedQuery, ignoreCase = true) }
+                .thenByDescending { it.path.substringAfterLast('/').startsWith(tokens.lastOrNull().orEmpty(), ignoreCase = true) }
+                .thenByDescending { it.id == selectedId }
+                .thenBy { it.path },
+        )
+        .take(6)
+        .toList()
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { value ->
+                query = value
+                showSuggestions = true
+                val exact = locations.firstOrNull { it.path.equals(value.trim().trim('/'), ignoreCase = true) && !isInsideMovingSubtree(it) }
+                onResolvedChange(exact != null)
+                exact?.let { onSelect(it.id) }
+            },
+            label = { Text("Location — type to search") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) showSuggestions = true },
+            colors = railFieldColors(),
+            trailingIcon = { Icon(Icons.Default.ExpandMore, "Location suggestions", tint = RailColors.dim) },
+            supportingText = if (!showSuggestions || query == selectedPath) null else ({ Text("Select a suggested location") }),
+        )
+        if (showSuggestions) candidates.forEach { location ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { query = location.path; showSuggestions = false; onResolvedChange(true); onSelect(location.id) }
+                    .background(if (location.id == selectedId) RailColors.rail.copy(alpha = 0.45f) else RailColors.field)
+                    .sizeIn(minHeight = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(location.icon, fontSize = 18.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(location.path, color = RailColors.text, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                if (location.id == selectedId) Icon(Icons.Default.Check, "Selected location", tint = RailColors.green)
+            }
+        }
+        if (showSuggestions && candidates.isEmpty()) Text("No matching folders", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun RailEditSheet(
     state: EditorDialogState,
+    locations: List<TaskLocationUi>,
+    taskNames: List<TaskNameUi>,
     timeInputMode: TimeInputMode,
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)?,
     onDismiss: () -> Unit,
@@ -1358,7 +1467,10 @@ private fun RailEditSheet(
     sans: FontFamily,
     mono: FontFamily,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(state) { mutableStateOf(state.title) }
+    var parentId by remember(state) { mutableStateOf(state.parentId ?: DAY_ROOT_ID) }
+    var locationResolved by remember(state) { mutableStateOf(true) }
     var icon by remember(state) { mutableStateOf(state.icon) }
     var kind by remember(state) { mutableStateOf(state.kind) }
     var hasTime by remember(state) { mutableStateOf(state.item?.id == DAY_ROOT_ID || state.explicitMinutes != null) }
@@ -1371,9 +1483,13 @@ private fun RailEditSheet(
     var rotationChildId by remember(state) { mutableStateOf(state.selectedRotationChildId) }
     var confirmDestructiveConversion by remember(state) { mutableStateOf(false) }
     val isRoot = state.item?.isFixedRoot == true
+    val duplicateTitle = taskNames.any {
+        it.parentId == parentId && it.id != state.item?.id && TaskTree.normalizedTitle(it.title) == TaskTree.normalizedTitle(title)
+    }
+    val titleError = if (isRoot) null else TaskTree.titleValidationError(title) ?: if (duplicateTitle) "That location already has an item with this name" else null
     val submit: (Boolean) -> Unit = { deleteChildren ->
         onConfirm(
-            state.parentId,
+            parentId,
             state.item,
             if (isRoot) state.item!!.title else title,
             icon,
@@ -1384,18 +1500,29 @@ private fun RailEditSheet(
             },
             rarity,
             vanished,
-            if (state.cadence == RootCadence.DAILY) null else explicitDay,
+            if (locations.firstOrNull { it.id == parentId }?.path?.startsWith("daily") != false) null else explicitDay,
             rotationChildId,
             deleteChildren,
         )
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = RailColors.sheet) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(if (state.item == null) "Add" else "Edit", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+
+            if (!isRoot) {
+                RailLocationAutocomplete(
+                    locations = locations,
+                    movingItem = state.item,
+                    selectedId = parentId,
+                    onSelect = { parentId = it },
+                    onResolvedChange = { locationResolved = it },
+                    mono = mono,
+                )
+            }
 
             // Icon is mandatory — any short string, not only emoji.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1415,6 +1542,8 @@ private fun RailEditSheet(
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     enabled = !isRoot,
+                    isError = titleError != null,
+                    supportingText = titleError?.let { message -> ({ Text(message) }) },
                     colors = railFieldColors(),
                 )
             }
@@ -1424,12 +1553,17 @@ private fun RailEditSheet(
                 FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot, colors = railChipColors())
                 FilterChip(selected = kind == NodeKind.ROTATING_FOLDER, onClick = { if (!isRoot) kind = NodeKind.ROTATING_FOLDER }, label = { Text("Rotating") }, enabled = !isRoot, colors = railChipColors())
             }
-            if (state.cadence != RootCadence.DAILY) {
+            val selectedCadence = when {
+                locations.firstOrNull { it.id == parentId }?.path?.startsWith("monthly") == true -> RootCadence.MONTHLY
+                locations.firstOrNull { it.id == parentId }?.path?.startsWith("weekly") == true -> RootCadence.WEEKLY
+                else -> RootCadence.DAILY
+            }
+            if (selectedCadence != RootCadence.DAILY) {
                 RailTimeField(
-                    label = if (state.cadence == RootCadence.WEEKLY) "Weekday (1=Mon)" else "Day of month",
+                    label = if (selectedCadence == RootCadence.WEEKLY) "Weekday (1=Mon)" else "Day of month",
                     value = explicitDay ?: 1,
                     min = 1,
-                    max = if (state.cadence == RootCadence.WEEKLY) 7 else 31,
+                    max = if (selectedCadence == RootCadence.WEEKLY) 7 else 31,
                     onValueChange = { explicitDay = it },
                     modifier = Modifier.width(180.dp),
                 )
@@ -1524,7 +1658,7 @@ private fun RailEditSheet(
                         if (state.item != null && state.hasChildren && kind == NodeKind.TASK) confirmDestructiveConversion = true
                         else submit(false)
                     },
-                    enabled = (title.isNotBlank() || isRoot) && icon.isNotBlank() && when (timeInputMode) {
+                    enabled = (titleError == null || isRoot) && (locationResolved || isRoot) && icon.isNotBlank() && when (timeInputMode) {
                         TimeInputMode.NATIVE_PICKER -> explicitMinutes != null || isRoot
                         TimeInputMode.MANUAL_AM_PM -> hasTime || !isRoot
                     },
@@ -1574,7 +1708,8 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
 @Composable
 private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, onUpdatePerformanceMode: (Boolean) -> Unit, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
     var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = RailColors.sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Settings", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -1614,7 +1749,8 @@ private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, onUp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RailHintsSheet(onDismiss: () -> Unit, sans: FontFamily) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = RailColors.sheet) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = RailColors.sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Hints", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             AppHints.all.forEach { Text("• $it", color = RailColors.dim, fontFamily = sans, fontSize = 14.sp) }

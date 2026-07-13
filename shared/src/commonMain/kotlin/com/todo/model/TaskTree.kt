@@ -20,6 +20,19 @@ data class TreeNodeRow(
 object TaskTree {
     fun normalizedTitle(title: String): String = title.trim().lowercase()
 
+    fun titleValidationError(title: String): String? {
+        val trimmed = title.trim()
+        return when {
+            trimmed.isEmpty() -> "Name is required"
+            trimmed == "." || trimmed == ".." -> "Name cannot be . or .."
+            trimmed.any { it == '/' || it == '\\' } -> "Name cannot contain / or \\"
+            trimmed.any(Char::isISOControl) -> "Name cannot contain control characters"
+            else -> null
+        }
+    }
+
+    fun isValidTitle(title: String): Boolean = titleValidationError(title) == null
+
     fun hasSiblingTitle(items: List<TodoItem>, parentId: String?, title: String, excludingId: String? = null): Boolean =
         items.any { item -> !item.deleted && item.parentId == parentId && item.id != excludingId && normalizedTitle(item.title) == normalizedTitle(title) }
 
@@ -256,7 +269,7 @@ object TaskTree {
             root(DAY_ROOT_ID, DAY_ROOT_TITLE, DAY_ROOT_ICON, null, false),
         )
         val existing = items.associateBy { it.id }
-        val roots = defaults.map { default -> existing[default.id]?.copy(parentId = null) ?: default }
+        val roots = defaults.map { default -> existing[default.id]?.copy(parentId = null, title = default.title) ?: default }
         val reparented = items.filterNot { it.id in ROOT_IDS_IN_EDITOR_ORDER }.map { item ->
             if (item.parentId == null) item.copy(parentId = DAY_ROOT_ID) else item
         }

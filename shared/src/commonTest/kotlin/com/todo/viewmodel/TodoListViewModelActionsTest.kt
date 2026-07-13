@@ -3,10 +3,12 @@ package com.todo.viewmodel
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.todo.db.TodoDatabase
 import com.todo.model.NodeKind
+import com.todo.model.WEEK_ROOT_ID
 import com.todo.model.Rank
 import com.todo.model.RankingProfile
 import com.todo.model.RankingSystem
 import com.todo.model.TaskRarity
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import com.todo.repository.TodoRepository
 import com.todo.sync.Syncer
@@ -97,6 +99,83 @@ class TodoListViewModelActionsTest {
         delay(200)
 
         assertTrue(repo.getAllItems().none { it.icon == "📝" })
+    }
+
+    @Test
+    fun addItemRejectsNamesThatBreakLocationPaths() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+
+        listOf("Work/Client", "Work\\Client", ".", "..").forEach { invalid ->
+            vm.addItem("day-root", NodeKind.TASK, invalid, "📌", null, null)
+        }
+        delay(200)
+
+        assertTrue(repo.getAllItems().none { it.title in setOf("Work/Client", "Work\\Client", ".", "..") })
+    }
+
+    @Test
+    fun addAndEditRejectDuplicateSiblingNamesAcrossNodeKinds() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask("existing", title = "Planning").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null))
+
+        vm.addItem("day-root", NodeKind.TASK, " planning ", "📌", null, null)
+        repo.upsert(testTask("editable", title = "Other"))
+        val editable = repo.getById("editable")!!
+        vm.updateItem(editable, editable.parentId, "PLANNING", NodeKind.FOLDER, editable.icon, null, null)
+        delay(200)
+
+        assertEquals(1, repo.getAllItems().count { TaskTree.normalizedTitle(it.title) == "planning" })
+        assertEquals("Other", repo.getById("editable")?.title)
+    }
+
+    @Test
+    fun updateItemCanMoveTaskToAnotherCadenceAndUndoIt() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask("weekly-folder", parentId = WEEK_ROOT_ID).copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null))
+        repo.upsert(testTask("move-me", title = "Move me", dueAt = Clock.System.now().toEpochMilliseconds() + 86_400_000))
+        val before = repo.getById("move-me")!!
+
+        vm.updateItem(before, "weekly-folder", before.title, before.kind, before.icon, before.explicitScheduledTimeMinutes, before.explicitRarity)
+        awaitUntil { repo.getById("move-me")?.parentId == "weekly-folder" }
+        val moved = repo.getById("move-me")!!
+        assertTrue(moved.nextDueAt != before.nextDueAt, "moving cadence must recalculate the occurrence deadline")
+
+        vm.undo()
+        awaitUntil { repo.getById("move-me")?.parentId == "day-root" }
+    }
+
+    @Test
+    fun updateItemRejectsMovingFolderIntoItsDescendant() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask("parent").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null))
+        repo.upsert(testTask("child", parentId = "parent").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null))
+        val parent = repo.getById("parent")!!
+
+        vm.updateItem(parent, "child", parent.title, parent.kind, parent.icon, parent.explicitScheduledTimeMinutes, parent.explicitRarity)
+        delay(200)
+
+        assertEquals("day-root", repo.getById("parent")?.parentId)
+    }
+
+    @Test
+    fun quickAddParentIsPersistedWhenItStillExists() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask("remembered-folder").copy(kind = NodeKind.TASK_FOLDER, nextDueAt = null))
+
+        vm.rememberQuickAddParent("remembered-folder")
+        awaitUntil { repo.getLastQuickAddParentId() == "remembered-folder" }
+
+        assertEquals("remembered-folder", repo.getLastQuickAddParentId())
     }
 
     // Exact point-delta sign/magnitude math (success vs. skip vs. promotion/demotion wrap) is

@@ -30,6 +30,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         private const val SETTINGS_RANK_TARGET_KEY = "settings_rank_target_mmr"
         private const val SETTINGS_PERFORMANCE_MODE_KEY = "settings_performance_mode"
         private const val SETTINGS_UPDATED_AT_KEY = "settings_updated_at"
+        private const val LAST_QUICK_ADD_PARENT_KEY = "last_quick_add_parent"
     }
 
     override fun observeItems(): Flow<List<TodoItem>> =
@@ -66,6 +67,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
     }
 
     override suspend fun upsert(item: TodoItem) = withContext(Dispatchers.Default) {
+        if (!TaskTree.isValidTitle(item.title)) return@withContext
         val stored = getAllItems()
         val current = TaskTree.ensureRoots(stored)
         val parent = item.parentId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
@@ -143,6 +145,14 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         db.todoQueries.upsertSyncMeta(SETTINGS_RANK_TARGET_KEY, settings.rankTargetMmr.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY, settings.performanceMode.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_UPDATED_AT_KEY, settings.updatedAt.toString())
+    }
+
+    override suspend fun getLastQuickAddParentId(): String? = withContext(Dispatchers.Default) {
+        db.todoQueries.getSyncMeta(LAST_QUICK_ADD_PARENT_KEY).executeAsOneOrNull()
+    }
+
+    override suspend fun setLastQuickAddParentId(id: String): Unit = withContext(Dispatchers.Default) {
+        db.todoQueries.upsertSyncMeta(LAST_QUICK_ADD_PARENT_KEY, id)
     }
 
     override suspend fun ensureDayRoot() = withContext(Dispatchers.Default) {

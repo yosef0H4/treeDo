@@ -6,6 +6,7 @@ import com.jakewharton.mosaic.modifier.Modifier
 import com.todo.model.DAY_ROOT_ID
 import com.todo.model.NodeKind
 import com.todo.model.TaskRarity
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import com.todo.viewmodel.ScreenMode
 import kotlin.system.exitProcess
@@ -79,7 +80,7 @@ internal fun Modifier.onTodoKeyEvent(
             f -> if (screenMode == ScreenMode.MAIN) onFail() else return@onKeyEvent false
             g -> onOpenSettings()
             s -> onSync()
-            a -> if (screenMode == ScreenMode.EDITOR && selectedEditorItem?.kind != NodeKind.TASK) onCreateChild() else return@onKeyEvent false
+            a -> if (screenMode == ScreenMode.MAIN || selectedEditorItem?.kind != NodeKind.TASK) onCreateChild() else return@onKeyEvent false
             x -> if (screenMode == ScreenMode.EDITOR) onToggleExpand() else return@onKeyEvent false
             moveUp -> if (screenMode == ScreenMode.EDITOR) onMoveItem(-1) else return@onKeyEvent false
             moveDown -> if (screenMode == ScreenMode.EDITOR) onMoveItem(1) else return@onKeyEvent false
@@ -100,7 +101,8 @@ internal fun Modifier.onTodoKeyEvent(
             ArrowUp -> {
                 val next = when (mode.selectedField) {
                     EditorField.Title -> EditorField.Title
-                    EditorField.Kind -> EditorField.Title
+                    EditorField.Location -> EditorField.Title
+                    EditorField.Kind -> EditorField.Location
                     EditorField.Rotation -> EditorField.Kind
                     EditorField.Timeout -> if (mode.kind == NodeKind.ROTATING_FOLDER) EditorField.Rotation else EditorField.Kind
                     EditorField.Rarity -> EditorField.Timeout
@@ -112,7 +114,8 @@ internal fun Modifier.onTodoKeyEvent(
             }
             ArrowDown -> {
                 val next = when (mode.selectedField) {
-                    EditorField.Title -> EditorField.Kind
+                    EditorField.Title -> EditorField.Location
+                    EditorField.Location -> EditorField.Kind
                     EditorField.Kind -> if (mode.kind == NodeKind.ROTATING_FOLDER) EditorField.Rotation else EditorField.Timeout
                     EditorField.Rotation -> EditorField.Timeout
                     EditorField.Timeout -> EditorField.Rarity
@@ -125,7 +128,10 @@ internal fun Modifier.onTodoKeyEvent(
             }
             Enter -> when (mode.selectedField) {
                 EditorField.Save -> {
-                    if (mode.title.isNotBlank() || mode.item?.id == DAY_ROOT_ID) {
+                    val duplicate = mode.taskNames.any {
+                        it.parentId == mode.parentId && it.id != mode.item?.id && TaskTree.normalizedTitle(it.title) == TaskTree.normalizedTitle(mode.title)
+                    }
+                    if ((TaskTree.isValidTitle(mode.title) && !duplicate) || mode.item?.id == DAY_ROOT_ID) {
                         if (mode.item != null && mode.item.kind != NodeKind.TASK && mode.kind == NodeKind.TASK && mode.hasChildren) {
                             onModeChange(InputMode.ConfirmingTaskConversion(mode))
                         } else {
@@ -137,6 +143,16 @@ internal fun Modifier.onTodoKeyEvent(
                     onDelete()
                     onModeChange(InputMode.Browsing)
                 }
+                EditorField.Location -> {
+                    if (mode.fieldEditing) {
+                        val tokens = mode.locationQuery.trim().split(Regex("[\\s/]+")).filter(String::isNotBlank)
+                        val match = mode.locations.firstOrNull { location -> tokens.isNotEmpty() && tokens.all { location.path.contains(it, ignoreCase = true) } }
+                        onModeChange(mode.copy(parentId = match?.id ?: mode.parentId, fieldEditing = false))
+                    } else {
+                        val path = mode.locations.firstOrNull { it.id == mode.parentId }?.path.orEmpty()
+                        onModeChange(mode.copy(locationQuery = path, fieldEditing = true))
+                    }
+                }
                 else -> onModeChange(mode.copy(fieldEditing = !mode.fieldEditing))
             }
             Escape -> onModeChange(InputMode.Browsing)
@@ -146,6 +162,7 @@ internal fun Modifier.onTodoKeyEvent(
                     when (mode.selectedField) {
                         EditorField.Title -> mode.copy(title = mode.title.dropLast(1))
                         EditorField.Timeout -> mode.copy(timeout = mode.timeout.dropLast(1))
+                        EditorField.Location -> mode.copy(locationQuery = mode.locationQuery.dropLast(1))
                         else -> mode
                     }
                 )
@@ -160,6 +177,11 @@ internal fun Modifier.onTodoKeyEvent(
                             else -> mode.kind
                         }
                         if (mode.item?.id != DAY_ROOT_ID) onModeChange(mode.copy(kind = next))
+                    }
+                    EditorField.Location -> {
+                        if (event.key.length == 1 && !event.ctrl && !event.alt && event.key[0] in "/_-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ") {
+                            onModeChange(mode.copy(locationQuery = mode.locationQuery + event.key))
+                        } else return@onKeyEvent false
                     }
                     EditorField.Rotation -> {
                         if (mode.rotationChildren.isEmpty()) return@onKeyEvent false

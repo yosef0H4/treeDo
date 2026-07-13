@@ -25,11 +25,14 @@ import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
+import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import com.todo.model.WEEK_ROOT_ID
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
 import com.todo.viewmodel.RotationChildUi
+import com.todo.viewmodel.TaskLocationUi
+import com.todo.viewmodel.TaskNameUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -54,6 +57,10 @@ internal sealed interface InputMode {
         val hasChildren: Boolean = false,
         val rotationChildren: List<RotationChildUi> = emptyList(),
         val rotationChildId: String? = null,
+        val locations: List<TaskLocationUi> = emptyList(),
+        val locationQuery: String = "",
+        val quickAdd: Boolean = false,
+        val taskNames: List<TaskNameUi> = emptyList(),
         val selectedField: EditorField = EditorField.Title,
         val fieldEditing: Boolean = false,
     ) : InputMode
@@ -71,7 +78,7 @@ internal sealed interface InputMode {
     ) : InputMode
 }
 
-internal enum class EditorField { Title, Kind, Rotation, Timeout, Rarity, Vanished, Save, Delete }
+internal enum class EditorField { Title, Location, Kind, Rotation, Timeout, Rarity, Vanished, Save, Delete }
 internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
@@ -154,9 +161,11 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 if (hasTimeout && explicitTime == null) return@onTodoKeyEvent
                 if (item == null) {
                     val inheritedIcon = editorItems.firstOrNull { it.item.id == parentId }?.item?.icon ?: DEFAULT_ICON
-                    viewModel.addItem(parentId ?: DAY_ROOT_ID, kind, title, inheritedIcon, explicitTime, rarity, explicitVanished)
+                    val destination = parentId ?: DAY_ROOT_ID
+                    viewModel.addItem(destination, kind, title, inheritedIcon, explicitTime, rarity, explicitVanished)
+                    if ((mode as? InputMode.EditingItem)?.quickAdd == true) viewModel.rememberQuickAddParent(destination)
                 }
-                else viewModel.updateItem(item, title, kind, item.icon, explicitTime, rarity, explicitVanished, deleteChildren)
+                else viewModel.updateItem(item, parentId, title, kind, item.icon, explicitTime, rarity, explicitVanished, deleteChildren)
                 if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
                     viewModel.setRotationChild(item.id, rotationChildId)
                 }
@@ -172,7 +181,9 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 viewModel.setMode(if (uiState.mode == ScreenMode.MAIN) ScreenMode.EDITOR else ScreenMode.MAIN)
             },
             onCreateChild = {
-                editorItems.getOrNull(selectedIndex)?.item?.let { parent ->
+                if (uiState.mode == ScreenMode.MAIN) {
+                    mode = InputMode.EditingItem(uiState.lastQuickAddParentId, null, "", NodeKind.TASK, "7:00am", false, null, null, locations = uiState.taskLocations, quickAdd = true, taskNames = uiState.taskNames)
+                } else editorItems.getOrNull(selectedIndex)?.item?.let { parent ->
                     mode = InputMode.EditingItem(
                         parentId = parent.id,
                         item = null,
@@ -182,6 +193,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         hasTimeout = false,
                         rarity = null,
                         explicitVanished = null,
+                        locations = uiState.taskLocations,
+                        taskNames = uiState.taskNames,
                     )
                 }
             },
@@ -199,6 +212,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         hasChildren = editorItems.getOrNull(selectedIndex)?.canExpand == true,
                         rotationChildren = editorItems.getOrNull(selectedIndex)?.rotationChildOptions.orEmpty(),
                         rotationChildId = editorItems.getOrNull(selectedIndex)?.selectedRotationChildId,
+                        locations = uiState.taskLocations,
+                        taskNames = uiState.taskNames,
                     )
                 }
             },
@@ -355,7 +370,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 textStyle = TextStyle.Italic,
             )
             InputMode.Browsing -> Text(
-                if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  e switch  Enter success  f skip  u undo  r redo  g settings  s sync  q quit"
+                if (uiState.mode == ScreenMode.MAIN) "↑/k ↓/j move  a quick add  e switch  Enter success  f skip  u undo  r redo  g settings  s sync  q quit"
                 else "↑/k ↓/j select  Enter open folder/edit task  Esc up  Home root  p path  1 month 2 week 3 day  a add child  x expand  u undo  r redo  m switch  q quit",
                 color = HelpColor,
                 textStyle = TextStyle.Italic,
@@ -370,6 +385,19 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
     val isRoot = editing.item?.id == DAY_ROOT_ID
     Text(if (editing.item == null) "Add item" else "Edit item", textStyle = TextStyle.Bold, color = HeaderColor)
     Text("title: ${editing.title}", textStyle = if (editing.selectedField == EditorField.Title) TextStyle.Invert else TextStyle.Unspecified)
+    if (editing.item?.id != DAY_ROOT_ID) TaskTree.titleValidationError(editing.title)?.let { Text("  ⚠ $it", color = ErrorColor) }
+    if (editing.item?.id != DAY_ROOT_ID && editing.taskNames.any {
+            it.parentId == editing.parentId && it.id != editing.item?.id && TaskTree.normalizedTitle(it.title) == TaskTree.normalizedTitle(editing.title)
+        }) Text("  ⚠ That location already has an item with this name", color = ErrorColor)
+    Text(
+        "location: ${if (editing.selectedField == EditorField.Location && editing.fieldEditing) editing.locationQuery else editing.locations.firstOrNull { it.id == editing.parentId }?.path ?: "daily"}",
+        textStyle = if (editing.selectedField == EditorField.Location) TextStyle.Invert else TextStyle.Unspecified,
+    )
+    if (editing.selectedField == EditorField.Location && editing.fieldEditing) {
+        val tokens = editing.locationQuery.trim().split(Regex("[\\s/]+")).filter(String::isNotBlank)
+        editing.locations.filter { location -> tokens.isEmpty() || tokens.all { location.path.contains(it, ignoreCase = true) } }
+            .take(3).forEach { Text("  → ${it.path}", color = HelpColor) }
+    }
     Text(
         "kind: ${editing.kind.name.lowercase().replace('_', ' ')}",
         textStyle = if (editing.selectedField == EditorField.Kind) TextStyle.Invert else TextStyle.Unspecified,

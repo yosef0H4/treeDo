@@ -219,7 +219,7 @@ class TaskTreeTest {
 
         val titles = TaskTree.visibleEditorRows(items).map { it.item.title }
 
-        assertEquals(listOf("Month", "Week", "Early", "Child", "Parent", "Late", "Day"), titles)
+        assertEquals(listOf("Monthly", "Weekly", "Early", "Child", "Parent", "Late", "Daily"), titles)
     }
 
     @Test
@@ -246,7 +246,7 @@ class TaskTreeTest {
 
         val rows = TaskTree.visibleEditorRows(items)
 
-        assertEquals(listOf("Month", "Week", "Day"), rows.map { it.item.title })
+        assertEquals(listOf("Monthly", "Weekly", "Daily"), rows.map { it.item.title })
         assertFalse(rows.last().item.isExpanded)
     }
 

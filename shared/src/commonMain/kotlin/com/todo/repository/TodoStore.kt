@@ -20,5 +20,7 @@ interface TodoStore {
     suspend fun setProfile(profile: RankingProfile)
     suspend fun getSettings(): AppSettings
     suspend fun setSettings(settings: AppSettings)
+    suspend fun getLastQuickAddParentId(): String?
+    suspend fun setLastQuickAddParentId(id: String)
     suspend fun ensureDayRoot()
 }
