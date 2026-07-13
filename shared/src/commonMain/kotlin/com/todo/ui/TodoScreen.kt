@@ -138,6 +138,7 @@ import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
 import com.todo.model.TodoItem
 import com.todo.ui.theme.RailColors
+import com.todo.ui.theme.RailEditorTokens
 import com.todo.ui.theme.RailOceanBackground
 import com.todo.ui.theme.elementScrim
 import com.todo.ui.theme.railMonoFamily
@@ -1013,8 +1014,9 @@ private fun RailEditorTree(
     sans: FontFamily,
     mono: FontFamily,
 ) {
-    val laneStep = 34.dp
-    val baseLaneOffset = 25.dp
+    val tokens = RailEditorTokens
+    val laneStep = tokens.laneStep
+    val baseLaneOffset = tokens.baseLaneOffset
     val perfMode = uiState.settings.performanceMode
     // Performance mode: connector geometry is never computed, not merely hidden.
     val activeEdges = if (perfMode) emptySet() else remember(uiState.editorItems, uiState.currentTaskPathIds) {
@@ -1041,7 +1043,7 @@ private fun RailEditorTree(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().padding(bottom = 24.dp).pointerInput(uiState.focusedEditorRootId) {
+        modifier = Modifier.fillMaxSize().padding(bottom = tokens.listBottomPadding).pointerInput(uiState.focusedEditorRootId) {
             detectHorizontalDragGestures(
                 onHorizontalDrag = { _, delta ->
                     if (delta > 0f && uiState.focusedEditorRootId != null) onBackDrag(delta)
@@ -1057,9 +1059,9 @@ private fun RailEditorTree(
             val laneOffset = baseLaneOffset + (row.depth * laneStep.value).dp
             // Size each row's gutter only for its own nesting depth. A global max-depth
             // gutter makes expanding one branch push every title in the tree to the right.
-            val laneAreaWidth = 50.dp + (row.depth * laneStep.value).dp
-            val iconSize = if (!row.isLeafTask) 46.dp else 38.dp
-            val iconFontSize = if (!row.isLeafTask) 19.sp else 15.sp
+            val laneAreaWidth = tokens.baseLaneAreaWidth + (row.depth * laneStep.value).dp
+            val iconSize = if (!row.isLeafTask) tokens.folderNodeSize else tokens.leafNodeSize
+            val iconFontSize = if (!row.isLeafTask) tokens.folderNodeIconSize else tokens.leafNodeIconSize
             val toggleModifier = if (row.canExpand) {
                 Modifier.clickable { onToggleExpanded(row.item.id) }
             } else {
@@ -1071,15 +1073,15 @@ private fun RailEditorTree(
             val connectorModifier = if (perfMode) Modifier else Modifier.drawBehind {
                 // Inactive structural lines sit quietly in the background; the active path to the
                 // current task is drawn brighter and thicker so it clearly stands out.
-                val idleStroke = 1.5.dp.toPx()
-                val activeStroke = 3.5.dp.toPx()
+                val idleStroke = tokens.connectorIdleStroke.toPx()
+                val activeStroke = tokens.connectorActiveStroke.toPx()
                 fun lineColor(token: String, active: Boolean): Color {
                     val base = railRarityColor(token)
                     return if (active) lerp(base, Color.White, 0.28f) else base.copy(alpha = 0.22f)
                 }
                 // Rows are separated by vertical padding; extend trunk segments past the
                 // row bounds so adjacent rows' segments meet and read as one line.
-                val bleed = 40.dp.toPx()
+                val bleed = tokens.connectorBleed.toPx()
                 val centerY = size.height / 2f
                 fun laneX(depth: Int): Float = (baseLaneOffset + (depth * laneStep.value).dp).toPx()
                 fun drawSegment(shape: ConnectorSegmentShape, x: Float, color: Color, width: Float) {
@@ -1116,7 +1118,7 @@ private fun RailEditorTree(
             val completedAlpha = if (perfMode) completedAlphaTarget else animateFloatAsState(completedAlphaTarget, tween(250), label = "rowDim").value
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = itemModifier.fillMaxWidth().elementScrim().alpha(completedAlpha).padding(top = 12.dp, bottom = 12.dp),
+                modifier = itemModifier.fillMaxWidth().elementScrim().alpha(completedAlpha).padding(vertical = tokens.rowVerticalPadding),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1137,26 +1139,26 @@ private fun RailEditorTree(
                     Box(Modifier.width(laneAreaWidth).then(connectorModifier)) {
                     Box(
                         Modifier
-                            .offset(x = laneOffset - 24.dp)
-                            .size(48.dp),
+                            .offset(x = laneOffset - tokens.nodeOffsetFromLane)
+                            .size(tokens.nodeHitAreaSize),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             Modifier
                                 .size(iconSize)
-                                .border(2.dp, rc, CircleShape)
+                                .border(tokens.nodeBorderWidth, rc, CircleShape)
                                 .clip(CircleShape)
                                 .background(RailColors.node),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (row.isCompleted) Icon(Icons.Default.Check, "Completed", tint = RailColors.green, modifier = Modifier.size(20.dp))
+                            if (row.isCompleted) Icon(Icons.Default.Check, "Completed", tint = RailColors.green, modifier = Modifier.size(tokens.completedNodeIconSize))
                             else Text(row.item.icon, color = RailColors.text, fontSize = iconFontSize)
                         }
                     }
                 }
                 Column(
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f).padding(horizontal = tokens.rowContentHorizontalPadding, vertical = tokens.rowContentVerticalPadding),
+                    verticalArrangement = Arrangement.spacedBy(tokens.rowContentGap),
                     horizontalAlignment = Alignment.Start,
                 ) {
                     val nodeTypeIcon = when {
@@ -1177,12 +1179,12 @@ private fun RailEditorTree(
                         NodeKind.TASK_FOLDER -> "Task folder"
                         NodeKind.TASK -> "Task"
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(tokens.titleAccessoryGap), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             row.item.title,
                             color = if (row.rotationSlotIndex != null && !row.isCurrentRotationSlot) RailColors.dim else RailColors.text,
                             fontFamily = serif,
-                            fontSize = if (!row.isLeafTask) 22.sp else 18.sp,
+                            fontSize = if (!row.isLeafTask) tokens.titleSize else tokens.leafTitleSize,
                             fontWeight = if (!row.isLeafTask) FontWeight.SemiBold else FontWeight.Normal,
                             textAlign = TextAlign.Start,
                         )
@@ -1190,17 +1192,17 @@ private fun RailEditorTree(
                             nodeTypeIcon,
                             contentDescription = nodeTypeDescription,
                             tint = nodeTypeColor,
-                            modifier = Modifier.size(14.dp).semantics { contentDescription = "Node type $nodeTypeDescription" },
+                            modifier = Modifier.size(tokens.nodeTypeIconSize).semantics { contentDescription = "Node type $nodeTypeDescription" },
                         )
                         if (row.item.effectiveVanished) {
-                            Icon(Tabler.Outline.Sparkles, "Inherited or explicit vanished", tint = RailColors.warning, modifier = Modifier.size(14.dp))
+                            Icon(Tabler.Outline.Sparkles, "Inherited or explicit vanished", tint = RailColors.warning, modifier = Modifier.size(tokens.nodeTypeIconSize))
                         }
                         row.rotationSlotIndex?.let { slot ->
                             Text(
                                 "$slot",
                                 color = if (row.isCurrentRotationSlot) rc else RailColors.faint,
                                 fontFamily = mono,
-                                fontSize = 11.sp,
+                                fontSize = tokens.metadataSize,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics {
                                     contentDescription = if (row.isCurrentRotationSlot) "Current rotation slot $slot" else "Rotation slot $slot"
@@ -1208,12 +1210,12 @@ private fun RailEditorTree(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (row.basePoints > 0) Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(tokens.metadataGap), verticalAlignment = Alignment.CenterVertically) {
+                        if (row.basePoints > 0) Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = tokens.metadataSize, fontWeight = FontWeight.SemiBold)
                         val displayTime = if (row.item.kind == NodeKind.ROTATING_FOLDER) {
                             row.currentDescendantScheduledTimeMinutes ?: row.item.effectiveScheduledTimeMinutes
                         } else row.item.effectiveScheduledTimeMinutes
-                        Text(RecurringTaskScheduler.formatEditorTime(displayTime), color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+                        Text(RecurringTaskScheduler.formatEditorTime(displayTime), color = RailColors.faint, fontFamily = mono, fontSize = tokens.metadataSize)
                         // The day root is the task-folder for everything: it always shows the
                         // single most-urgent task across the whole tree, same as any other
                         // collapsed task-folder, sourced from the global resolution instead of
@@ -1225,7 +1227,7 @@ private fun RailEditorTree(
                                 "· $descendantTitle · $descendantRarity",
                                 color = rc,
                                 fontFamily = mono,
-                                fontSize = 11.sp,
+                                fontSize = tokens.annotationSize,
                             )
                         }
                         if (row.showEmptyTaskFolderWarning) {
@@ -1233,21 +1235,21 @@ private fun RailEditorTree(
                                 if (row.item.kind == NodeKind.ROTATING_FOLDER) "⚠ selected slot has no task" else "⚠ add tasks or remove folder",
                                 color = RailColors.warning,
                                 fontFamily = mono,
-                                fontSize = 10.sp,
+                                fontSize = tokens.warningSize,
                             )
                         }
                         if (row.canExpand) {
                             if (perfMode) {
-                                Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = 13.sp)
+                                Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = tokens.chevronSize)
                             } else {
                                 val chevronRotation by animateFloatAsState(if (row.item.isExpanded) -90f else 0f, tween(180), label = "chevron")
-                                Text("▸", color = RailColors.dim, fontSize = 13.sp, modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
+                                Text("▸", color = RailColors.dim, fontSize = tokens.chevronSize, modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
                             }
                         }
                     }
                 }
                 Row(
-                    modifier = Modifier.width(192.dp),
+                    modifier = Modifier.width(if (row.rotationSlotIndex != null) tokens.rotationActionAreaWidth else tokens.standardActionAreaWidth),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1255,25 +1257,25 @@ private fun RailEditorTree(
                         IconButton(
                             onClick = { onMoveItem(row.item.id, -1) },
                             enabled = row.canMoveUp,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(tokens.actionButtonSize),
                         ) { Icon(Icons.Default.KeyboardArrowUp, "Move rotation slot ${row.item.title} up", tint = RailColors.dim) }
                         IconButton(
                             onClick = { onMoveItem(row.item.id, 1) },
                             enabled = row.canMoveDown,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(tokens.actionButtonSize),
                         ) { Icon(Icons.Default.KeyboardArrowDown, "Move rotation slot ${row.item.title} down", tint = RailColors.dim) }
                     }
                     if (row.item.kind != NodeKind.TASK) {
-                        IconButton(onClick = { onAddChild(row) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = { onAddChild(row) }, modifier = Modifier.size(tokens.actionButtonSize)) {
+                            Icon(Icons.Default.Add, "Add child", tint = RailColors.dim, modifier = Modifier.size(tokens.actionIconSize))
                         }
                     } else {
-                        IconButton(onClick = { onDelete(row.item.id) }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Delete, "Delete task", tint = RailColors.danger, modifier = Modifier.size(18.dp))
+                        IconButton(onClick = { onDelete(row.item.id) }, modifier = Modifier.size(tokens.actionButtonSize)) {
+                            Icon(Icons.Default.Delete, "Delete task", tint = RailColors.danger, modifier = Modifier.size(tokens.actionIconSize))
                         }
                     }
-                    IconButton(onClick = { onEdit(row) }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = { onEdit(row) }, modifier = Modifier.size(tokens.actionButtonSize)) {
+                        Icon(Icons.Default.Edit, "Edit item", tint = RailColors.dim, modifier = Modifier.size(tokens.actionIconSize))
                     }
                 }
             }
