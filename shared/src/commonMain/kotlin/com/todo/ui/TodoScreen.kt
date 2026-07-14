@@ -848,7 +848,7 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
             .fillMaxWidth()
             .statusBarsPadding()
             .elementScrim()
-            .padding(top = 12.dp, bottom = 18.dp),
+            .padding(top = 64.dp, bottom = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
