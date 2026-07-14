@@ -11,12 +11,12 @@ import kotlin.test.assertTrue
 
 class TaskTreeTest {
     @Test
-    fun dailyRootDefaultsToNinePmWhileOtherCadencesKeepSevenAm() {
+    fun everyRootDefaultsToNinePm() {
         val roots = TaskTree.ensureRoots(emptyList(), now = 1).associateBy { it.id }
 
         assertEquals(21 * 60, roots.getValue(com.todo.model.DAY_ROOT_ID).effectiveScheduledTimeMinutes)
-        assertEquals(7 * 60, roots.getValue(com.todo.model.WEEK_ROOT_ID).effectiveScheduledTimeMinutes)
-        assertEquals(7 * 60, roots.getValue(com.todo.model.MONTH_ROOT_ID).effectiveScheduledTimeMinutes)
+        assertEquals(21 * 60, roots.getValue(com.todo.model.WEEK_ROOT_ID).effectiveScheduledTimeMinutes)
+        assertEquals(21 * 60, roots.getValue(com.todo.model.MONTH_ROOT_ID).effectiveScheduledTimeMinutes)
     }
 
     @Test
