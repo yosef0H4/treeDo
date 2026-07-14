@@ -436,13 +436,18 @@ private fun RailEditorPathInput(path: String, error: String?, onSubmit: (String)
 /** Main-screen views: the merged nearest-deadline list, plus one view per cadence root. */
 private data class MainView(val key: String, val title: String, val rootId: String?)
 
-// The main projection surfaces at most four leaves; reserving that many row slots keeps the
-// switcher pinned to one spot instead of drifting up and down with the task count.
+// The main projection surfaces at most four leaves; reserving that many baseline slots keeps the
+// switcher in a predictable thumb zone instead of drifting with the task count.
+//
+// This is deliberately a *minimum*, rather than a fixed height. A main row contains parent,
+// title, and deadline/points text, so it must be allowed to grow with the user's font scale.
+// Keeping the slot and its content on this one shared modifier prevents empty cadence lanes and
+// task rows from falling out of alignment without ever clipping the task metadata.
 private const val MAIN_VISIBLE_ROWS = 4
-private val MAIN_ROW_HEIGHT = 64.dp
+private val MAIN_ROW_MIN_HEIGHT = 80.dp
 
-private fun Modifier.mainRowFrame(): Modifier =
-    fillMaxWidth().height(MAIN_ROW_HEIGHT)
+private fun Modifier.mainRowSlot(): Modifier =
+    fillMaxWidth().heightIn(min = MAIN_ROW_MIN_HEIGHT)
 
 private val MAIN_VIEWS = listOf(
     MainView("next", "Next", null),
@@ -468,10 +473,11 @@ private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit
         Spacer(Modifier.weight(1f))
         RailMainViewSwitcher(selectedView, view.rootId, mono, onSelect = { selectedView = it }, onOpenRoot = onOpenRoot, onOpenBaseEditor = onOpenBaseEditor)
         Column(
-            // Four fixed slots keep the mode rail and task controls stationary while switching
-            // between cadence views. Only unused lanes are framed, so the marker cannot obscure
-            // task content while empty capacity still reads as intentional.
-            Modifier.fillMaxWidth().heightIn(min = MAIN_ROW_HEIGHT * MAIN_VISIBLE_ROWS).padding(bottom = 8.dp),
+            // Four baseline slots keep the mode rail and task controls stationary while switching
+            // between cadence views. A row may grow for accessibility text sizing. Only unused
+            // lanes are framed, so the marker cannot obscure task content while empty capacity
+            // still reads as intentional.
+            Modifier.fillMaxWidth().heightIn(min = MAIN_ROW_MIN_HEIGHT * MAIN_VISIBLE_ROWS).padding(bottom = 8.dp),
             verticalArrangement = Arrangement.Bottom,
         ) {
             val slots = List((MAIN_VISIBLE_ROWS - rows.size).coerceAtLeast(0)) { null } + rows
@@ -489,8 +495,8 @@ private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit
 private fun RailReservedFocusSlot() {
     Box(
         Modifier
-            .mainRowFrame()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .mainRowSlot()
+            .padding(horizontal = 12.dp)
             .background(RailColors.rail.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
             .border(1.5.dp, RailColors.faint.copy(alpha = 0.90f), RoundedCornerShape(10.dp)),
     )
@@ -976,7 +982,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
     val rc = railRarityColor(row.rarityToken)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.mainRowFrame().padding(vertical = 4.dp),
+        modifier = Modifier.mainRowSlot(),
     ) {
         Spacer(Modifier.width(24.dp))
         Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) {
