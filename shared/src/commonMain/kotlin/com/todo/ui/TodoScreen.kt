@@ -113,6 +113,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -252,7 +253,17 @@ fun TodoScreen(
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f)) {
                 if (uiState.mode == ScreenMode.MAIN) {
-                    RailMainOverview(uiState, onMarkSuccess, onMarkSkip, onOpenRoot = { rootId -> onSetFocusedEditorRoot(rootId); onToggleMode() }, serif, sans, mono, if (perfMode) null else effects)
+                    RailMainOverview(
+                        uiState,
+                        onMarkSuccess,
+                        onMarkSkip,
+                        onOpenRoot = { rootId -> worldStack = emptyList(); onSetFocusedEditorRoot(rootId); onToggleMode() },
+                        onOpenBaseEditor = { worldStack = emptyList(); onSetFocusedEditorRoot(null); onToggleMode() },
+                        serif = serif,
+                        sans = sans,
+                        mono = mono,
+                        effects = if (perfMode) null else effects,
+                    )
                 } else {
                     RailEditorWorldPager(
                         uiState = uiState,
@@ -428,7 +439,10 @@ private data class MainView(val key: String, val title: String, val rootId: Stri
 // The main projection surfaces at most four leaves; reserving that many row slots keeps the
 // switcher pinned to one spot instead of drifting up and down with the task count.
 private const val MAIN_VISIBLE_ROWS = 4
-private val MAIN_ROW_HEIGHT = 100.dp
+private val MAIN_ROW_HEIGHT = 64.dp
+
+private fun Modifier.mainRowFrame(): Modifier =
+    fillMaxWidth().height(MAIN_ROW_HEIGHT)
 
 private val MAIN_VIEWS = listOf(
     MainView("next", "Next", null),
@@ -445,14 +459,14 @@ private val MAIN_VIEWS = listOf(
  * answers "what's next" without picking a cadence bucket first.
  */
 @Composable
-private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily, effects: RailEffects?) {
+private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit, onMarkSkip: (TodoItem) -> Unit, onOpenRoot: (String) -> Unit, onOpenBaseEditor: () -> Unit, serif: FontFamily, sans: FontFamily, mono: FontFamily, effects: RailEffects?) {
     var selectedView by rememberSaveable { mutableStateOf(MAIN_VIEWS.first().key) }
     val view = MAIN_VIEWS.first { it.key == selectedView }
     val rows = if (view.rootId == null) uiState.sharedItems else uiState.rootMainItems[view.rootId].orEmpty()
     Column(Modifier.fillMaxSize()) {
         RailRankModule(uiState.rankProgress, serif, mono, effects)
         Spacer(Modifier.weight(1f))
-        RailMainViewSwitcher(selectedView, view.rootId, mono, onSelect = { selectedView = it }, onOpenRoot = onOpenRoot)
+        RailMainViewSwitcher(selectedView, view.rootId, mono, onSelect = { selectedView = it }, onOpenRoot = onOpenRoot, onOpenBaseEditor = onOpenBaseEditor)
         Column(
             // Four fixed slots keep the mode rail and task controls stationary while switching
             // between cadence views. Only unused lanes are framed, so the marker cannot obscure
@@ -475,8 +489,7 @@ private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit
 private fun RailReservedFocusSlot() {
     Box(
         Modifier
-            .fillMaxWidth()
-            .height(MAIN_ROW_HEIGHT)
+            .mainRowFrame()
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .background(RailColors.rail.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
             .border(1.5.dp, RailColors.faint.copy(alpha = 0.90f), RoundedCornerShape(10.dp)),
@@ -485,7 +498,7 @@ private fun RailReservedFocusSlot() {
 
 /** Horizontal view switcher beneath the rank ring; the active view's tree gets an edit affordance. */
 @Composable
-private fun RailMainViewSwitcher(selectedKey: String, selectedRootId: String?, mono: FontFamily, onSelect: (String) -> Unit, onOpenRoot: (String) -> Unit) {
+private fun RailMainViewSwitcher(selectedKey: String, selectedRootId: String?, mono: FontFamily, onSelect: (String) -> Unit, onOpenRoot: (String) -> Unit, onOpenBaseEditor: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -506,10 +519,8 @@ private fun RailMainViewSwitcher(selectedKey: String, selectedRootId: String?, m
             )
         }
         Spacer(Modifier.weight(1f))
-        selectedRootId?.let { id ->
-            IconButton(onClick = { onOpenRoot(id) }) {
-                Icon(Icons.Default.Edit, "Edit tree", tint = RailColors.dim)
-            }
+        IconButton(onClick = { selectedRootId?.let(onOpenRoot) ?: onOpenBaseEditor() }) {
+            Icon(Icons.Default.Edit, "Edit tree", tint = RailColors.dim)
         }
     }
 }
@@ -965,7 +976,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
     val rc = railRarityColor(row.rarityToken)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
+        modifier = Modifier.mainRowFrame().padding(vertical = 4.dp),
     ) {
         Spacer(Modifier.width(24.dp))
         Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) {
@@ -980,7 +991,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                 Text(row.item.icon, color = RailColors.text, fontSize = 21.sp)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.Start) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.Start) {
             row.parentTitle?.let { parentTitle ->
                 Text(
                     text = listOfNotNull(row.parentIcon?.takeIf(String::isNotBlank), parentTitle).joinToString(" "),
@@ -988,9 +999,19 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                     fontFamily = sans,
                     fontSize = 11.sp,
                     textAlign = TextAlign.Start,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(row.item.title, color = RailColors.text, fontFamily = serif, fontSize = 24.sp, textAlign = TextAlign.Start)
+            Text(
+                row.item.title,
+                color = RailColors.text,
+                fontFamily = serif,
+                fontSize = 22.sp,
+                textAlign = TextAlign.Start,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (row.basePoints > 0) {
                     Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
