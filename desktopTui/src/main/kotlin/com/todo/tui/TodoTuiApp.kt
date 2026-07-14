@@ -20,6 +20,7 @@ import com.jakewharton.mosaic.ui.TextStyle
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
 import com.todo.model.DEFAULT_ICON
+import com.todo.model.DEFAULT_DAILY_DEADLINE_MINUTES
 import com.todo.model.MONTH_ROOT_ID
 import com.todo.model.NodeKind
 import com.todo.model.RankingSystem
@@ -54,7 +55,7 @@ internal sealed interface InputMode {
         val rarity: TaskRarity?,
         /** null inherits the parent value; Day always carries an explicit value. */
         val explicitVanished: Boolean?,
-        val effectiveTimeout: String = "7:00am",
+        val effectiveTimeout: String = "9:00pm",
         val effectiveRarity: TaskRarity = TaskRarity.RARE,
         val effectiveVanished: Boolean = false,
         val hasChildren: Boolean = false,
@@ -189,8 +190,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 if (uiState.mode == ScreenMode.MAIN) {
                     val parent = uiState.taskLocations.firstOrNull { it.id == uiState.lastQuickAddParentId }
                     mode = InputMode.EditingItem(
-                        uiState.lastQuickAddParentId, null, "", NodeKind.TASK, "7:00am", false, null, null,
-                        effectiveTimeout = parent?.effectiveScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: "7:00am",
+                        uiState.lastQuickAddParentId, null, "", NodeKind.TASK, "9:00pm", false, null, null,
+                        effectiveTimeout = parent?.effectiveScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: RecurringTaskScheduler.formatEditorTime(DEFAULT_DAILY_DEADLINE_MINUTES).lowercase().replace(" ", ""),
                         effectiveRarity = parent?.effectiveRarity ?: TaskRarity.RARE,
                         effectiveVanished = parent?.effectiveVanished ?: false,
                         locations = uiState.taskLocations, quickAdd = true, taskNames = uiState.taskNames,
@@ -201,7 +202,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         item = null,
                         title = "",
                         kind = NodeKind.TASK,
-                        timeout = "7:00am",
+                        timeout = "9:00pm",
                         hasTimeout = false,
                         rarity = null,
                         explicitVanished = null,
@@ -273,7 +274,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             onRedo = viewModel::redo,
         ),
     ) {
-        Text("Todo TUI", textStyle = TextStyle.Bold, color = HeaderColor)
+        Text("treeDo", textStyle = TextStyle.Bold, color = HeaderColor)
         Spacer(Modifier.height(1))
         Text("${rankGlyph(uiState.rankProgress.rank)} ${uiState.rankProgress.rank.name.replace('_', ' ')}  ${uiState.rankProgress.mmrRemaining} mmr left", color = HeaderColor)
         Text(progressBar(uiState.rankProgress.progress), color = HeaderColor)
@@ -307,6 +308,12 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                 } else if (uiState.mode == ScreenMode.MAIN) {
                     mainItems.forEachIndexed { index, row ->
                         val action = pendingMainAction?.takeIf { it.itemId == row.item.id }
+                        row.parentTitle?.let { parentTitle ->
+                            Text(
+                                "  ${listOfNotNull(row.parentIcon?.takeIf(String::isNotBlank), parentTitle).joinToString(" ")}",
+                                color = HelpColor,
+                            )
+                        }
                         Text(
                             "${if (index == selectedIndex) "> " else "  "}${row.item.title}${if (row.item.effectiveVanished) " ☄" else ""}  ${action?.let { if (it.succeeded) "completed" else "skipped" } ?: "${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}"}",
                             textStyle = TextStyle.Unspecified,
@@ -325,8 +332,7 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                             else -> "•"
                         }
                         val descendantTitle = if (row.item.isDayRoot) uiState.currentTaskTitle else row.currentDescendantTitle
-                        val descendantRarity = if (row.item.isDayRoot) uiState.currentTaskRarityLabel else row.currentDescendantRarityLabel
-                        val annotation = if ((!row.item.isExpanded || row.item.kind == NodeKind.ROTATING_FOLDER) && descendantTitle != null) " · $descendantTitle · $descendantRarity" else ""
+                        val annotation = if ((!row.item.isExpanded || row.item.kind == NodeKind.ROTATING_FOLDER) && descendantTitle != null) " · $descendantTitle" else ""
                         val rotationSlot = row.rotationSlotIndex?.let { slot -> " [$slot]" } ?: ""
                         val nodeType = when {
                             row.item.kind == NodeKind.ROTATING_FOLDER -> "R"

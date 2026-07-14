@@ -58,7 +58,7 @@ capture_screen() {
   output_path="$1"
   start_mode="$2"
 
-  xdotool search --name '^Todo$' windowkill %@ >/dev/null 2>&1 || true
+  xdotool search --name '^treeDo$' windowkill %@ >/dev/null 2>&1 || true
 
   setsid sh -c "
     cd '$ROOT_DIR'

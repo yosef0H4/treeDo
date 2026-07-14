@@ -37,6 +37,8 @@ const val BASE_EDITOR_WORLD_KEY = ""
 
 data class MainTaskUi(
     val item: TodoItem,
+    val parentTitle: String?,
+    val parentIcon: String?,
     val countdown: String,
     val basePoints: Int,
     val rarityLabel: String,
@@ -54,7 +56,7 @@ data class EditorTaskUi(
     val rarityLabel: String,
     val rarityToken: String,
     val currentDescendantTitle: String? = null,
-    val currentDescendantRarityLabel: String? = null,
+    val currentDescendantRarityToken: String? = null,
     val currentDescendantScheduledTimeMinutes: Int? = null,
     val activePathIds: Set<String> = emptySet(),
     val isCompleted: Boolean = false,
@@ -97,7 +99,6 @@ data class UiState(
     val loading: Boolean = false,
     val error: String? = null,
     val currentTaskTitle: String? = null,
-    val currentTaskRarityLabel: String? = null,
     val currentTaskPathIds: Set<String> = emptySet(),
     val focusedEditorRootId: String? = null,
     val editorLocationPath: String = "./",
@@ -172,8 +173,11 @@ class TodoListViewModel(
         val points = RankingSystem.basePointsByTask(tree, now)
         val representativeLeaves = tree.representativeLeaves(rootId = null, now = now)
         fun project(leaves: List<TodoItem>, limit: Int) = leaves.take(limit).map {
+                val parent = it.parentId?.let(tree.byId::get)
                 MainTaskUi(
                     item = it,
+                    parentTitle = parent?.title,
+                    parentIcon = parent?.icon,
                     countdown = RecurringTaskScheduler.formatCountdown(it.nextDueAt ?: now, now),
                     basePoints = points[it.id] ?: 0,
                     rarityLabel = RankingSystem.rarityLabel(it.effectiveRarity),
@@ -207,7 +211,7 @@ class TodoListViewModel(
                 rarityLabel = RankingSystem.rarityLabel(displayRarity),
                 rarityToken = displayRarity.name,
                 currentDescendantTitle = representativePath?.leaf?.title,
-                currentDescendantRarityLabel = representativePath?.leaf?.let { leaf -> RankingSystem.rarityLabel(leaf.effectiveRarity) },
+                currentDescendantRarityToken = representativePath?.leaf?.effectiveRarity?.name,
                 currentDescendantScheduledTimeMinutes = representativePath?.leaf?.effectiveScheduledTimeMinutes,
                 activePathIds = representativePath?.pathIds ?: emptySet(),
                 isCompleted = tree.isResolved(it.item, now),
@@ -268,7 +272,6 @@ class TodoListViewModel(
             settings = settings,
             mode = mode,
             currentTaskTitle = currentTask?.title,
-            currentTaskRarityLabel = currentTask?.let { RankingSystem.rarityLabel(it.effectiveRarity) },
             currentTaskPathIds = dayRootPath?.pathIds ?: emptySet(),
             focusedEditorRootId = validFocusedRootId,
             editorLocationPath = TaskTree.editorLocationPath(items, validFocusedRootId),

@@ -25,7 +25,7 @@ fun main() = application {
     }
 
     // Redesign preview: TODO_DEMO_VARIANT=1..4 renders a self-contained demo
-    // design instead of the real app. Keep the window title "Todo" so the
+    // design instead of the real app. Keep the window title "treeDo" so the
     // screenshot harness (scripts/e2e-demos.sh) can find the window.
     val demoVariant = System.getenv("TODO_DEMO_VARIANT")?.toIntOrNull()
 
@@ -36,7 +36,7 @@ fun main() = application {
         WindowState()
     }
 
-    Window(onCloseRequest = ::exitApplication, title = "Todo", state = windowState) {
+    Window(onCloseRequest = ::exitApplication, title = "treeDo", state = windowState) {
         if (demoVariant != null) {
             val demoMode = if (startMode == "editor") DemoMode.EDITOR else DemoMode.MAIN
             DemoRoot(demoVariant, demoMode)

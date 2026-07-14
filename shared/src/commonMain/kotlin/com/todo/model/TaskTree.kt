@@ -256,17 +256,17 @@ object TaskTree {
         return current?.id
     }
     fun ensureRoots(items: List<TodoItem>, now: Long = Clock.System.now().toEpochMilliseconds()): List<TodoItem> {
-        fun root(id: String, title: String, icon: String, day: Int?, vanished: Boolean) = TodoItem(
+        fun root(id: String, title: String, icon: String, day: Int?, vanished: Boolean, deadlineMinutes: Int) = TodoItem(
             id = id, parentId = null, title = title, icon = icon, kind = NodeKind.TASK_FOLDER,
-            explicitScheduledTimeMinutes = 7 * 60, effectiveScheduledTimeMinutes = 7 * 60,
+            explicitScheduledTimeMinutes = deadlineMinutes, effectiveScheduledTimeMinutes = deadlineMinutes,
             explicitScheduledDay = day, effectiveScheduledDay = day, nextDueAt = null,
             explicitRarity = TaskRarity.RARE, effectiveRarity = TaskRarity.RARE,
             explicitVanished = vanished, effectiveVanished = vanished, isExpanded = true, createdAt = now, updatedAt = now,
         )
         val defaults = listOf(
-            root(MONTH_ROOT_ID, MONTH_ROOT_TITLE, MONTH_ROOT_ICON, 1, true),
-            root(WEEK_ROOT_ID, WEEK_ROOT_TITLE, WEEK_ROOT_ICON, 1, true),
-            root(DAY_ROOT_ID, DAY_ROOT_TITLE, DAY_ROOT_ICON, null, false),
+            root(MONTH_ROOT_ID, MONTH_ROOT_TITLE, MONTH_ROOT_ICON, 1, true, DEFAULT_RECURRING_DEADLINE_MINUTES),
+            root(WEEK_ROOT_ID, WEEK_ROOT_TITLE, WEEK_ROOT_ICON, 1, true, DEFAULT_RECURRING_DEADLINE_MINUTES),
+            root(DAY_ROOT_ID, DAY_ROOT_TITLE, DAY_ROOT_ICON, null, false, DEFAULT_DAILY_DEADLINE_MINUTES),
         )
         val existing = items.associateBy { it.id }
         val roots = defaults.map { default -> existing[default.id]?.copy(parentId = null, title = default.title) ?: default }
@@ -318,8 +318,9 @@ object TaskTree {
             val cadence = rootCadence(rootId)
             val defaultDay = when (cadence) { RootCadence.DAILY -> null; else -> 1 }
             val defaultVanished = cadence != RootCadence.DAILY
-            val fixed = root.copy(kind = NodeKind.TASK_FOLDER, parentId = null, explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: 7 * 60, explicitScheduledDay = root.explicitScheduledDay ?: defaultDay, explicitRarity = root.explicitRarity ?: TaskRarity.RARE, explicitVanished = root.explicitVanished ?: defaultVanished)
-            walk(fixed, fixed.explicitScheduledTimeMinutes ?: 7 * 60, fixed.explicitScheduledDay, fixed.explicitRarity ?: TaskRarity.RARE, fixed.explicitVanished ?: defaultVanished, cadence)
+            val defaultDeadline = if (cadence == RootCadence.DAILY) DEFAULT_DAILY_DEADLINE_MINUTES else DEFAULT_RECURRING_DEADLINE_MINUTES
+            val fixed = root.copy(kind = NodeKind.TASK_FOLDER, parentId = null, explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: defaultDeadline, explicitScheduledDay = root.explicitScheduledDay ?: defaultDay, explicitRarity = root.explicitRarity ?: TaskRarity.RARE, explicitVanished = root.explicitVanished ?: defaultVanished)
+            walk(fixed, fixed.explicitScheduledTimeMinutes ?: defaultDeadline, fixed.explicitScheduledDay, fixed.explicitRarity ?: TaskRarity.RARE, fixed.explicitVanished ?: defaultVanished, cadence)
         }
         val deleted = items.filter { it.deleted }
         return result + deleted

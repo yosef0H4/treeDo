@@ -13,6 +13,8 @@ const val DEFAULT_ICON = "📌"
 const val DAY_ROOT_ICON = "☀️"
 const val WEEK_ROOT_ICON = "🗓️"
 const val MONTH_ROOT_ICON = "📅"
+const val DEFAULT_DAILY_DEADLINE_MINUTES = 21 * 60
+const val DEFAULT_RECURRING_DEADLINE_MINUTES = 7 * 60
 
 @Serializable
 enum class RootCadence { DAILY, WEEKLY, MONTHLY }

@@ -133,6 +133,7 @@ import com.composables.icons.tabler.outline.Ghost
 import com.composables.icons.tabler.outline.Trophy
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
+import com.todo.model.DEFAULT_DAILY_DEADLINE_MINUTES
 import com.todo.model.MONTH_ROOT_ID
 import com.todo.model.RootCadence
 import com.todo.model.WEEK_ROOT_ID
@@ -323,7 +324,7 @@ fun TodoScreen(
                             parent?.path?.startsWith("weekly") == true -> RootCadence.WEEKLY
                             else -> RootCadence.DAILY
                         }
-                        activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", parent?.icon ?: DEFAULT_ICON, NodeKind.TASK, null, null, cadence, null, null, parent?.effectiveScheduledTimeMinutes ?: 7 * 60, parent?.effectiveRarity ?: TaskRarity.RARE, parent?.effectiveVanished ?: false), quickAdd = true)
+                        activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", parent?.icon ?: DEFAULT_ICON, NodeKind.TASK, null, null, cadence, null, null, parent?.effectiveScheduledTimeMinutes ?: DEFAULT_DAILY_DEADLINE_MINUTES, parent?.effectiveRarity ?: TaskRarity.RARE, parent?.effectiveVanished ?: false), quickAdd = true)
                     },
                     onUndo = onUndo,
                     onRedo = onRedo,
@@ -682,7 +683,8 @@ private fun RailEditorWorldPager(
         fun finishDrag() {
             val target = stagedRootId ?: return
             val forward = offsetPx < 0f
-            val commit = kotlin.math.abs(offsetPx) >= width * 0.30f
+            // Folder navigation is a short intentional flick, not a full-screen swipe.
+            val commit = kotlin.math.abs(offsetPx) >= width * 0.12f
             settling = true
             scope.launch {
                 val animation = Animatable(offsetPx)
@@ -967,6 +969,15 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
     ) {
         Spacer(Modifier.width(24.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.End) {
+            row.parentTitle?.let { parentTitle ->
+                Text(
+                    text = listOfNotNull(row.parentIcon?.takeIf(String::isNotBlank), parentTitle).joinToString(" "),
+                    color = RailColors.dim,
+                    fontFamily = sans,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.End,
+                )
+            }
             Text(row.item.title, color = RailColors.text, fontFamily = serif, fontSize = 24.sp, textAlign = TextAlign.End)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (row.basePoints > 0) {
@@ -1148,6 +1159,9 @@ private fun RailEditorTree(
     ) {
         itemsIndexed(uiState.editorItems, key = { _, row -> row.item.id }) { index, row ->
             val rc = railRarityColor(row.rarityToken)
+            // Folder color still conveys its inherited rarity; only the written rarity label
+            // is hidden from folder rows.
+            val nodeColor = rc
             val laneOffset = baseLaneOffset + (row.depth * laneStep.value).dp
             // Size each row's gutter only for its own nesting depth. A global max-depth
             // gutter makes expanding one branch push every title in the tree to the right.
@@ -1238,7 +1252,7 @@ private fun RailEditorTree(
                         Box(
                             Modifier
                                 .size(iconSize)
-                                .border(tokens.nodeBorderWidth, rc, CircleShape)
+                            .border(tokens.nodeBorderWidth, nodeColor, CircleShape)
                                 .clip(CircleShape)
                                 .background(RailColors.node),
                             contentAlignment = Alignment.Center,
@@ -1261,7 +1275,7 @@ private fun RailEditorTree(
                     }
                     val nodeTypeColor = when {
                         row.item.kind == NodeKind.ROTATING_FOLDER -> RailColors.warning
-                        row.item.kind == NodeKind.FOLDER -> railRarityColor(TaskRarity.RARE)
+                        row.item.kind == NodeKind.FOLDER -> rc
                         row.item.kind == NodeKind.TASK_FOLDER -> rc
                         else -> RailColors.dim
                     }
@@ -1313,11 +1327,10 @@ private fun RailEditorTree(
                         // collapsed task-folder, sourced from the global resolution instead of
                         // a per-branch one since the root itself is a plain FOLDER node.
                         val descendantTitle = if (row.item.isDayRoot) uiState.currentTaskTitle else row.currentDescendantTitle
-                        val descendantRarity = if (row.item.isDayRoot) uiState.currentTaskRarityLabel else row.currentDescendantRarityLabel
                         if ((!row.item.isExpanded || row.item.kind == NodeKind.ROTATING_FOLDER) && descendantTitle != null) {
                             Text(
-                                "· $descendantTitle · $descendantRarity",
-                                color = rc,
+                                "· $descendantTitle",
+                                color = railRarityColor(row.currentDescendantRarityToken ?: row.rarityToken),
                                 fontFamily = mono,
                                 fontSize = tokens.annotationSize,
                             )
@@ -1694,12 +1707,14 @@ private fun RailEditSheet(
                 }
             }
             Text(if ((rarity ?: inheritedRarity) == TaskRarity.COMMON) "Reminder — no points" else "More rare = more points", color = RailColors.dim, fontFamily = sans, fontSize = 11.sp)
+            if (state.item?.kind == NodeKind.TASK) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { onMarkSuccess(state.item) }) { Text("Complete", color = RailColors.green) }
+                    TextButton(onClick = { onMarkSkip(state.item) }) { Text("Skip", color = RailColors.warning) }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 if (!isRoot) {
-                    if (state.item?.kind == NodeKind.TASK) {
-                        TextButton(onClick = { onMarkSuccess(state.item) }) { Text("Complete", color = RailColors.green) }
-                        TextButton(onClick = { onMarkSkip(state.item) }) { Text("Skip", color = RailColors.warning) }
-                    }
                     TextButton(onClick = { onDelete(state.item) }, enabled = state.item != null) { Text("Delete", color = RailColors.danger) }
                 }
                 Spacer(Modifier.weight(1f))

@@ -20,9 +20,9 @@ kotlin {
             dependencies {
                 implementation(project(":shared"))
                 implementation(compose.desktop.currentOs)
-                implementation(compose.material3)
-                implementation(compose.materialIconsExtended)
-                implementation(compose.components.resources)
+                implementation("org.jetbrains.compose.material3:material3:1.9.0")
+                implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+                implementation("org.jetbrains.compose.components:components-resources:1.11.0")
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.koin.core)
                 implementation(libs.koin.compose)
@@ -35,7 +35,7 @@ kotlin {
         }
         getByName("desktopTest") {
             dependencies {
-                implementation(compose.desktop.uiTestJUnit4)
+                implementation("org.jetbrains.compose.ui:ui-test-junit4:1.11.0")
                 implementation(libs.kotlin.test)
                 implementation(libs.kotlinx.coroutines.test)
                 implementation(libs.sqldelight.sqlite.driver)
@@ -55,16 +55,16 @@ compose.desktop {
         mainClass = "com.todo.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Msi, TargetFormat.Dmg)
-            packageName = "todo"
+            packageName = "treeDo"
             packageVersion = "1.0.0"
-            description = "KMP Todo App"
+            description = "treeDo task app"
             linux {
                 iconFile.set(project.file("src/main/resources/icon.png"))
             }
             // Windows (Msi) packaging scaffolding — build on Windows with:
             // ./gradlew :desktopApp:packageMsi
             windows {
-                menuGroup = "Todo"
+                menuGroup = "treeDo"
                 upgradeUuid = "c2e7a1d9-3f4b-4e6a-8c1d-2b9f0e5a7c3d"
             }
         }

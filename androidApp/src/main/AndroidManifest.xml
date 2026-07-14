@@ -3,8 +3,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:name=".TodoApplication"
-        android:label="Todo"
-        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+        android:icon="@drawable/ic_treedo_launcher"
+        android:roundIcon="@drawable/ic_treedo_launcher"
+        android:label="treeDo"
+        android:theme="@style/Theme.TreeDo">
         <activity
             android:name=".MainActivity"
             android:exported="true"
