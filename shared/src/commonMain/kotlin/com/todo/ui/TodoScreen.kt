@@ -968,29 +968,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
         modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
     ) {
         Spacer(Modifier.width(24.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.End) {
-            row.parentTitle?.let { parentTitle ->
-                Text(
-                    text = listOfNotNull(row.parentIcon?.takeIf(String::isNotBlank), parentTitle).joinToString(" "),
-                    color = RailColors.dim,
-                    fontFamily = sans,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.End,
-                )
-            }
-            Text(row.item.title, color = RailColors.text, fontFamily = serif, fontSize = 24.sp, textAlign = TextAlign.End)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (row.basePoints > 0) {
-                    Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                }
-                if (row.item.effectiveVanished) {
-                    Icon(Tabler.Outline.Ghost, "Vanishes after resolving", tint = RailColors.warning, modifier = Modifier.size(14.dp))
-                }
-                Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
-            }
-        }
-        Spacer(Modifier.width(16.dp))
-        Box(Modifier.width(88.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(64.dp), contentAlignment = Alignment.CenterStart) {
             Box(
                 Modifier
                     .size(50.dp)
@@ -1002,6 +980,28 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                 Text(row.item.icon, color = RailColors.text, fontSize = 21.sp)
             }
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = Alignment.Start) {
+            row.parentTitle?.let { parentTitle ->
+                Text(
+                    text = listOfNotNull(row.parentIcon?.takeIf(String::isNotBlank), parentTitle).joinToString(" "),
+                    color = RailColors.dim,
+                    fontFamily = sans,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Start,
+                )
+            }
+            Text(row.item.title, color = RailColors.text, fontFamily = serif, fontSize = 24.sp, textAlign = TextAlign.Start)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (row.basePoints > 0) {
+                    Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (row.item.effectiveVanished) {
+                    Icon(Tabler.Outline.Ghost, "Vanishes after resolving", tint = RailColors.warning, modifier = Modifier.size(14.dp))
+                }
+                Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.width(16.dp))
     }
 }
 
