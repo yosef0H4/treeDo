@@ -48,6 +48,8 @@ internal fun Modifier.onTodoKeyEvent(
     onMove: (delta: Int) -> Unit,
     onSuccess: () -> Unit,
     onFail: () -> Unit,
+    onEditorSuccess: (TodoItem) -> Unit,
+    onEditorFail: (TodoItem) -> Unit,
     onDelete: () -> Unit,
     onToggleExpand: () -> Unit,
     onSync: () -> Unit,
@@ -108,7 +110,9 @@ internal fun Modifier.onTodoKeyEvent(
                     EditorField.Rarity -> EditorField.Timeout
                     EditorField.Vanished -> EditorField.Rarity
                     EditorField.Save -> EditorField.Vanished
-                    EditorField.Delete -> EditorField.Save
+                    EditorField.Complete -> EditorField.Save
+                    EditorField.Skip -> EditorField.Complete
+                    EditorField.Delete -> if (mode.item?.kind == NodeKind.TASK) EditorField.Skip else EditorField.Save
                 }
                 onModeChange(mode.copy(selectedField = next, fieldEditing = false))
             }
@@ -121,7 +125,13 @@ internal fun Modifier.onTodoKeyEvent(
                     EditorField.Timeout -> EditorField.Rarity
                     EditorField.Rarity -> EditorField.Vanished
                     EditorField.Vanished -> EditorField.Save
-                    EditorField.Save -> if (mode.item != null && mode.item.id != DAY_ROOT_ID) EditorField.Delete else EditorField.Save
+                    EditorField.Save -> when {
+                        mode.item?.kind == NodeKind.TASK -> EditorField.Complete
+                        mode.item != null && mode.item.id != DAY_ROOT_ID -> EditorField.Delete
+                        else -> EditorField.Save
+                    }
+                    EditorField.Complete -> EditorField.Skip
+                    EditorField.Skip -> if (mode.item?.id != DAY_ROOT_ID) EditorField.Delete else EditorField.Skip
                     EditorField.Delete -> EditorField.Delete
                 }
                 onModeChange(mode.copy(selectedField = next, fieldEditing = false))
@@ -141,6 +151,14 @@ internal fun Modifier.onTodoKeyEvent(
                 }
                 EditorField.Delete -> {
                     onDelete()
+                    onModeChange(InputMode.Browsing)
+                }
+                EditorField.Complete -> mode.item?.takeIf { it.kind == NodeKind.TASK }?.let {
+                    onEditorSuccess(it)
+                    onModeChange(InputMode.Browsing)
+                }
+                EditorField.Skip -> mode.item?.takeIf { it.kind == NodeKind.TASK }?.let {
+                    onEditorFail(it)
                     onModeChange(InputMode.Browsing)
                 }
                 EditorField.Location -> {

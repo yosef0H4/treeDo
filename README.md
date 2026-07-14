@@ -155,7 +155,7 @@ Keys:
 
 - main screen: `↑`/`k` and `↓`/`j` move, `Enter` success, `f` skip, `g` settings, `e` editor, `m` switch screens, `s` sync, `q` quit
 - editor screen: `Enter` opens a selected folder (or edits a leaf), `e` edits any selected row, `Esc` goes back one focused-folder level, `Home` returns to the base tree, `a` adds a child, `x` expands/collapses, `[`/`]` reorder rotation slots, `m` switches screens, `g` opens settings
-- editor form: `↑`/`↓` switch fields, `Enter` toggles field editing, timeout accepts `h:mmam`, `h:mmpm`, or `HH:mm`
+- editor form: `↑`/`↓` switch fields, `Enter` toggles field editing, deadline accepts `h:mmam`, `h:mmpm`, or `HH:mm`
 - tree rows are nested under a fixed day root and only leaf tasks appear on the main screen
 
 ### Desktop app (GUI, Linux)
@@ -245,16 +245,16 @@ The seeded scenario is designed to verify the current editor rules visually:
 - Every task has an absolute daily deadline.
 - The editor is a tree rooted at a fixed `Day` node.
 - Users create `Task`, `Task Folder`, `Folder`, and `Rotating Folder`. Only a `Task Folder` can organize task children and split its budget across them.
-- Folders inherit timeout, rarity, and vanished status from the closest ancestor unless they override it.
+- Folders inherit deadline, rarity, and vanished status from the closest ancestor unless they override it.
 - If you create a task with a time that has already passed today, it schedules for tomorrow.
-- Success, timeout failure, and manual skip normally move a task to the next day. An effectively vanished task instead disappears after its normal outcome score is applied.
+- Success, deadline failure, and manual skip normally move a task to the next day. An effectively vanished task instead disappears after its normal outcome score is applied.
 - Only the 4 nearest tasks appear on the main screen.
 - Only actionable leaf tasks appear on the main screen and on Wear OS.
 - Each task has a rarity: `Common`, `Uncommon`, `Rare`, `Epic`, `Legend`, `Mythic`.
 - Task points are split dynamically from a shared pool of `2000` based on active task rarity weights.
 - Normal folders never take points directly; task-folders split their budget across descendant actionable leaf tasks.
 - Rotating folders expose one user-ordered child slot at a time; inactive slots do not consume points or time out.
-- Success, skip, or timeout resolves the current occurrence. A rotating slot advances after its required task-folder leaves resolve.
+- Success, skip, or a missed deadline resolves the current occurrence. A rotating slot advances after its required task-folder leaves resolve.
 - Completed rows are shown in the editor until their next due day; folders never receive a separate score.
 - The rank target MMR defaults to `12000` and can be changed in settings.
 

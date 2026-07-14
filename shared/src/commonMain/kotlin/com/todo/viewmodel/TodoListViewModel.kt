@@ -75,6 +75,9 @@ data class TaskLocationUi(
     val title: String,
     val path: String,
     val icon: String,
+    val effectiveScheduledTimeMinutes: Int,
+    val effectiveRarity: TaskRarity,
+    val effectiveVanished: Boolean,
 )
 
 data class TaskNameUi(val id: String, val parentId: String?, val title: String)
@@ -244,6 +247,9 @@ class TodoListViewModel(
                     title = item.title,
                     path = TaskTree.editorLocationPath(items, item.id).removePrefix("./").removeSuffix("/"),
                     icon = item.icon,
+                    effectiveScheduledTimeMinutes = item.effectiveScheduledTimeMinutes,
+                    effectiveRarity = item.effectiveRarity,
+                    effectiveVanished = item.effectiveVanished,
                 )
             }
             .sortedBy { it.path }
@@ -383,6 +389,10 @@ class TodoListViewModel(
             val destinationId = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) null else newParentId ?: item.parentId
             val destination = destinationId?.let { id -> current.firstOrNull { it.id == id && !it.deleted } }
             val subtreeIds = TaskTree.subtreeIds(current, item.id)
+            val sourceCadence = rootCadence(TaskTree.rootIdFor(current, item.id) ?: DAY_ROOT_ID)
+            val destinationCadence = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) sourceCadence
+            else rootCadence(TaskTree.rootIdFor(current, destinationId ?: DAY_ROOT_ID) ?: DAY_ROOT_ID)
+            val cadenceChanged = sourceCadence != destinationCadence
             if (item.id !in ROOT_IDS_IN_EDITOR_ORDER && (destination == null || destination.kind == NodeKind.TASK || destination.id in subtreeIds)) return@recordingUndo
             if (TaskTree.hasSiblingTitle(current, destinationId, title, excludingId = item.id)) return@recordingUndo
             val hasChildren = current.any { it.parentId == item.id && !it.deleted }
@@ -397,7 +407,9 @@ class TodoListViewModel(
                     icon = icon.trim(),
                     kind = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) item.kind else kind,
                     explicitScheduledTimeMinutes = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitScheduledTimeMinutes ?: item.explicitScheduledTimeMinutes) else explicitScheduledTimeMinutes,
-                    explicitScheduledDay = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitScheduledDay ?: item.explicitScheduledDay) else explicitScheduledDay,
+                    // A weekly weekday and a monthly day-of-month share an Int but not a meaning.
+                    // Moving across roots therefore returns the subtree to the destination root's day.
+                    explicitScheduledDay = if (cadenceChanged) null else if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitScheduledDay ?: item.explicitScheduledDay) else explicitScheduledDay,
                     explicitRarity = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitRarity ?: item.explicitRarity) else explicitRarity,
                     explicitVanished = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitVanished ?: item.explicitVanished) else explicitVanished,
                     // Reparenting can change cadence and every inherited scheduling value.
@@ -408,8 +420,19 @@ class TodoListViewModel(
                     } else null,
                     updatedAt = now,
                 )
+            val scheduleChanged = updated.explicitScheduledTimeMinutes != item.explicitScheduledTimeMinutes ||
+                updated.explicitScheduledDay != item.explicitScheduledDay
             if (destinationId == item.parentId) {
-                repo.upsert(updated)
+                if (scheduleChanged) {
+                    val desired = current.map { node ->
+                        when {
+                            node.id == item.id -> updated.copy(nextDueAt = if (updated.kind == NodeKind.TASK) null else updated.nextDueAt)
+                            node.id in subtreeIds && node.kind == NodeKind.TASK -> node.copy(nextDueAt = null, updatedAt = now)
+                            else -> node
+                        }
+                    }
+                    repo.replaceAll(TaskTree.recompute(desired, now))
+                } else repo.upsert(updated)
             } else {
                 val oldParent = item.parentId?.let { id -> current.firstOrNull { it.id == id } }
                 val replacementRotationChildId = if (oldParent?.kind == NodeKind.ROTATING_FOLDER && oldParent.rotationCurrentChildId == item.id) {
@@ -419,7 +442,12 @@ class TodoListViewModel(
                 val desired = current.filterNot { it.deleted }.map { node ->
                     when {
                         node.id == item.id -> updated
-                        node.id in subtreeIds && node.kind == NodeKind.TASK -> node.copy(nextDueAt = null, updatedAt = now)
+                        node.id in subtreeIds && node.kind == NodeKind.TASK -> node.copy(
+                            explicitScheduledDay = if (cadenceChanged) null else node.explicitScheduledDay,
+                            nextDueAt = null,
+                            updatedAt = now,
+                        )
+                        node.id in subtreeIds && cadenceChanged -> node.copy(explicitScheduledDay = null, updatedAt = now)
                         node.id == oldParent?.id && node.kind == NodeKind.ROTATING_FOLDER -> node.copy(
                             rotationCurrentChildId = replacementRotationChildId,
                             rotationCycleStartedAt = if (replacementRotationChildId != node.rotationCurrentChildId) now else node.rotationCycleStartedAt,

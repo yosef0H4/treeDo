@@ -12,6 +12,10 @@ This is a to-do app designed specifically for ADHD, not a generic task list with
 
 See README.md's "Gameplay Model" section for the exact mechanical rules (point formulas, rank multipliers, etc.); treat it as the source of truth for numbers, and this section as the source of truth for why they exist.
 
+## UI copy
+
+Show, don't tell. Keep app copy sparse: prefer clear labels, selected states, color, and small contextual cues over explanatory paragraphs. Add words only when they prevent a real ambiguity.
+
 Destructive changes are acceptable. Do not spend effort preserving backward compatibility or existing stored task data unless the user explicitly asks for it.
 
 When making UI edits for desktop, update both `desktopApp` and `desktopTui` so their behavior stays aligned unless the user explicitly asks for a platform-specific difference.
@@ -44,6 +48,8 @@ This is a mobile-first, thumb-first UI: everything important should be reachable
 When adding or repositioning UI elements, default to keeping frequently-used controls and the primary content (the task tree) low on the screen and along the right edge, and push secondary/rarely-used elements away from that zone. Apply this to both `desktopApp` and `desktopTui` per the shared-behavior rule above.
 
 ## Build safety
+
+Never ignore compiler warnings. Treat every warning emitted by a build, compile, test, or install command as work to fix before handoff; do not suppress warnings unless the user explicitly approves the suppression and its reason is documented.
 
 Never run a full `./gradlew build` or other whole-project aggregate build/lint task in this repo. It has crashed the machine before from resource pressure.
 

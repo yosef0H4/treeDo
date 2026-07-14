@@ -54,6 +54,9 @@ internal sealed interface InputMode {
         val rarity: TaskRarity?,
         /** null inherits the parent value; Day always carries an explicit value. */
         val explicitVanished: Boolean?,
+        val effectiveTimeout: String = "7:00am",
+        val effectiveRarity: TaskRarity = TaskRarity.RARE,
+        val effectiveVanished: Boolean = false,
         val hasChildren: Boolean = false,
         val rotationChildren: List<RotationChildUi> = emptyList(),
         val rotationChildId: String? = null,
@@ -78,7 +81,7 @@ internal sealed interface InputMode {
     ) : InputMode
 }
 
-internal enum class EditorField { Title, Location, Kind, Rotation, Timeout, Rarity, Vanished, Save, Delete }
+internal enum class EditorField { Title, Location, Kind, Rotation, Timeout, Rarity, Vanished, Save, Complete, Skip, Delete }
 internal enum class SettingsField { RankTarget, Hints, Save }
 
 private data class PendingMainAction(val itemId: String, val succeeded: Boolean)
@@ -148,6 +151,8 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                     }
                 }
             },
+            onEditorSuccess = viewModel::markSuccess,
+            onEditorFail = viewModel::markSkip,
             onDelete = {
                 editorItems.getOrNull(selectedIndex)?.item?.let { item ->
                     if (item.id == uiState.focusedEditorRootId) viewModel.backFocusedEditorRoot()
@@ -182,7 +187,14 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
             },
             onCreateChild = {
                 if (uiState.mode == ScreenMode.MAIN) {
-                    mode = InputMode.EditingItem(uiState.lastQuickAddParentId, null, "", NodeKind.TASK, "7:00am", false, null, null, locations = uiState.taskLocations, quickAdd = true, taskNames = uiState.taskNames)
+                    val parent = uiState.taskLocations.firstOrNull { it.id == uiState.lastQuickAddParentId }
+                    mode = InputMode.EditingItem(
+                        uiState.lastQuickAddParentId, null, "", NodeKind.TASK, "7:00am", false, null, null,
+                        effectiveTimeout = parent?.effectiveScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: "7:00am",
+                        effectiveRarity = parent?.effectiveRarity ?: TaskRarity.RARE,
+                        effectiveVanished = parent?.effectiveVanished ?: false,
+                        locations = uiState.taskLocations, quickAdd = true, taskNames = uiState.taskNames,
+                    )
                 } else editorItems.getOrNull(selectedIndex)?.item?.let { parent ->
                     mode = InputMode.EditingItem(
                         parentId = parent.id,
@@ -193,6 +205,9 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         hasTimeout = false,
                         rarity = null,
                         explicitVanished = null,
+                        effectiveTimeout = RecurringTaskScheduler.formatEditorTime(parent.effectiveScheduledTimeMinutes).lowercase().replace(" ", ""),
+                        effectiveRarity = parent.effectiveRarity,
+                        effectiveVanished = parent.effectiveVanished,
                         locations = uiState.taskLocations,
                         taskNames = uiState.taskNames,
                     )
@@ -205,10 +220,13 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                         item = row,
                         title = row.title,
                         kind = row.kind,
-                        timeout = row.explicitScheduledTimeMinutes?.let(RecurringTaskScheduler::formatEditorTime)?.lowercase()?.replace(" ", "") ?: "7:00am",
+                        timeout = (row.explicitScheduledTimeMinutes ?: row.effectiveScheduledTimeMinutes).let(RecurringTaskScheduler::formatEditorTime).lowercase().replace(" ", ""),
                         hasTimeout = row.id == DAY_ROOT_ID || row.explicitScheduledTimeMinutes != null,
                         rarity = row.explicitRarity,
                         explicitVanished = if (row.id == DAY_ROOT_ID) row.explicitVanished ?: false else row.explicitVanished,
+                        effectiveTimeout = RecurringTaskScheduler.formatEditorTime(row.effectiveScheduledTimeMinutes).lowercase().replace(" ", ""),
+                        effectiveRarity = row.effectiveRarity,
+                        effectiveVanished = row.effectiveVanished,
                         hasChildren = editorItems.getOrNull(selectedIndex)?.canExpand == true,
                         rotationChildren = editorItems.getOrNull(selectedIndex)?.rotationChildOptions.orEmpty(),
                         rotationChildId = editorItems.getOrNull(selectedIndex)?.selectedRotationChildId,
@@ -402,6 +420,15 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
         "kind: ${editing.kind.name.lowercase().replace('_', ' ')}",
         textStyle = if (editing.selectedField == EditorField.Kind) TextStyle.Invert else TextStyle.Unspecified,
     )
+    Text(
+        when (editing.kind) {
+            NodeKind.TASK -> "  earns or loses points"
+            NodeKind.TASK_FOLDER -> "  groups scored tasks"
+            NodeKind.FOLDER -> "  organize only"
+            NodeKind.ROTATING_FOLDER -> "  one child active at a time"
+        },
+        color = HelpColor,
+    )
     if (editing.kind == NodeKind.ROTATING_FOLDER) {
         val selected = editing.rotationChildren.firstOrNull { it.id == editing.rotationChildId }?.title
         Text(
@@ -410,22 +437,31 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
             color = if (editing.rotationChildren.isEmpty()) WarningColor else Color.Unspecified,
         )
     }
-    Text("timeout: ${if (editing.hasTimeout) editing.timeout else "none"}", textStyle = if (editing.selectedField == EditorField.Timeout) TextStyle.Invert else TextStyle.Unspecified)
+    Row {
+        Text(
+            "deadline: ${if (editing.hasTimeout) editing.timeout else editing.effectiveTimeout}",
+            textStyle = if (editing.selectedField == EditorField.Timeout) TextStyle.Invert else TextStyle.Unspecified,
+            color = if (!editing.hasTimeout && !isRoot) AccentColor else Color.Unspecified,
+        )
+        if (!editing.hasTimeout && !isRoot) Text(" inherited", color = AccentColor)
+    }
+    Text("  miss deadline: points lost", color = HelpColor)
     Row {
         Text("rarity: ", textStyle = if (editing.selectedField == EditorField.Rarity) TextStyle.Invert else TextStyle.Unspecified)
         TaskRarity.entries.forEachIndexed { index, rarity ->
-            val selected = rarity == editing.rarity
+            val selected = rarity == (editing.rarity ?: editing.effectiveRarity)
             if (selected) Text("[", color = AccentColor)
-            Text(RankingSystem.rarityLabel(rarity), color = rarityColor(rarity.name))
+            Text(RankingSystem.rarityLabel(rarity), color = if (editing.rarity == null && selected && !isRoot) AccentColor else rarityColor(rarity.name))
             if (selected) Text("]", color = AccentColor)
             if (index != TaskRarity.entries.lastIndex) Text(" ")
         }
-        if (!isRoot && editing.rarity == null) Text(" none", color = AccentColor)
+        if (!isRoot && editing.rarity == null) Text(" inherited", color = AccentColor)
     }
+    Text(if ((editing.rarity ?: editing.effectiveRarity) == TaskRarity.COMMON) "  reminder — no points" else "  more rare = more points", color = HelpColor)
     Row {
         Text("vanished: ", textStyle = if (editing.selectedField == EditorField.Vanished) TextStyle.Invert else TextStyle.Unspecified)
-        val repeatSelected = editing.explicitVanished == false
-        val vanishedSelected = editing.explicitVanished == true
+        val repeatSelected = (editing.explicitVanished ?: editing.effectiveVanished) == false
+        val vanishedSelected = editing.explicitVanished ?: editing.effectiveVanished
         if (repeatSelected) Text("[", color = AccentColor)
         Text("Repeat")
         if (repeatSelected) Text("]", color = AccentColor)
@@ -435,7 +471,12 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
         if (vanishedSelected) Text("]", color = AccentColor)
         if (!isRoot && editing.explicitVanished == null) Text(" inherited", color = AccentColor)
     }
+    Text(if (editing.explicitVanished ?: editing.effectiveVanished) "  disappears after outcome" else "  repeats after outcome", color = HelpColor)
     Text("save", textStyle = if (editing.selectedField == EditorField.Save) TextStyle.Invert else TextStyle.Unspecified)
+    if (editing.item?.kind == NodeKind.TASK) {
+        Text("complete", textStyle = if (editing.selectedField == EditorField.Complete) TextStyle.Invert else TextStyle.Unspecified, color = AccentColor)
+        Text("skip", textStyle = if (editing.selectedField == EditorField.Skip) TextStyle.Invert else TextStyle.Unspecified, color = WarningColor)
+    }
     if (!isRoot && editing.item != null) {
         Text("delete", textStyle = if (editing.selectedField == EditorField.Delete) TextStyle.Invert else TextStyle.Unspecified, color = ErrorColor)
     }

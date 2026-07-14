@@ -4,6 +4,7 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
+import kotlinx.datetime.Month
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atTime
 import kotlinx.datetime.plus
@@ -27,10 +28,10 @@ object RecurringTaskScheduler {
             }
             RootCadence.MONTHLY -> {
                 val target = (scheduledDay ?: 1).coerceIn(1, 31)
-                var date = dateInMonth(localNow.date.year, localNow.date.monthNumber, target)
+                var date = dateInMonth(localNow.date.year, localNow.date.month, target)
                 if (at(date) <= nowMillis) {
                     val next = localNow.date.plus(1, DateTimeUnit.MONTH)
-                    date = dateInMonth(next.year, next.monthNumber, target)
+                    date = dateInMonth(next.year, next.month, target)
                 }
                 at(date)
             }
@@ -44,7 +45,7 @@ object RecurringTaskScheduler {
             RootCadence.WEEKLY -> date.plus(7, DateTimeUnit.DAY).atTime(localTimeFromMinutes(scheduledTimeMinutes)).toInstant(timeZone).toEpochMilliseconds()
             RootCadence.MONTHLY -> {
                 val next = date.plus(1, DateTimeUnit.MONTH)
-                dateInMonth(next.year, next.monthNumber, (scheduledDay ?: date.dayOfMonth).coerceIn(1, 31))
+                dateInMonth(next.year, next.month, (scheduledDay ?: date.day).coerceIn(1, 31))
                     .atTime(localTimeFromMinutes(scheduledTimeMinutes)).toInstant(timeZone).toEpochMilliseconds()
             }
         }
@@ -89,10 +90,10 @@ object RecurringTaskScheduler {
         return item.copy(nextDueAt = nextDueAt, updatedAt = nowMillis)
     }
 
-    private fun dateInMonth(year: Int, month: Int, targetDay: Int): LocalDate {
+    private fun dateInMonth(year: Int, month: Month, targetDay: Int): LocalDate {
         var date = LocalDate(year, month, 1)
         val nextMonth = date.plus(1, DateTimeUnit.MONTH)
-        val last = nextMonth.plus(-1, DateTimeUnit.DAY).dayOfMonth
+        val last = nextMonth.plus(-1, DateTimeUnit.DAY).day
         return LocalDate(year, month, targetDay.coerceAtMost(last))
     }
 

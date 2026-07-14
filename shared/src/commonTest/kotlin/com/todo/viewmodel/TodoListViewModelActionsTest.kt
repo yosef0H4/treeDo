@@ -3,6 +3,7 @@ package com.todo.viewmodel
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.todo.db.TodoDatabase
 import com.todo.model.NodeKind
+import com.todo.model.MONTH_ROOT_ID
 import com.todo.model.WEEK_ROOT_ID
 import com.todo.model.Rank
 import com.todo.model.RankingProfile
@@ -148,6 +149,53 @@ class TodoListViewModelActionsTest {
 
         vm.undo()
         awaitUntil { repo.getById("move-me")?.parentId == "day-root" }
+    }
+
+    @Test
+    fun movingTaskReinheritsNewParentAndClearsCadenceSpecificDay() = runBlocking {
+        val repo = repo()
+        val vm = TodoListViewModel(repo, FakeSyncer())
+        awaitUntil { repo.getAllItems().isNotEmpty() }
+        repo.upsert(testTask("weekly-parent", parentId = WEEK_ROOT_ID, time = 9 * 60, rarity = TaskRarity.EPIC).copy(
+            kind = NodeKind.TASK_FOLDER,
+            explicitScheduledDay = 4,
+            effectiveScheduledDay = 4,
+            nextDueAt = null,
+        ))
+        repo.upsert(testTask("monthly-parent", parentId = MONTH_ROOT_ID, time = 8 * 60, rarity = TaskRarity.UNCOMMON).copy(
+            kind = NodeKind.TASK_FOLDER,
+            explicitScheduledDay = 12,
+            effectiveScheduledDay = 12,
+            nextDueAt = null,
+        ))
+        repo.upsert(testTask("inherited", time = 7 * 60, rarity = TaskRarity.RARE).copy(
+            explicitScheduledTimeMinutes = null,
+            explicitRarity = null,
+            nextDueAt = null,
+        ))
+
+        val dailyTask = repo.getById("inherited")!!
+        vm.updateItem(dailyTask, "weekly-parent", dailyTask.title, dailyTask.kind, dailyTask.icon, null, null)
+        awaitUntil { repo.getById("inherited")?.parentId == "weekly-parent" }
+        val weeklyTask = repo.getById("inherited")!!
+        assertEquals(null, weeklyTask.explicitScheduledTimeMinutes)
+        assertEquals(null, weeklyTask.explicitRarity)
+        assertEquals(9 * 60, weeklyTask.effectiveScheduledTimeMinutes)
+        assertEquals(TaskRarity.EPIC, weeklyTask.effectiveRarity)
+        assertEquals(4, weeklyTask.effectiveScheduledDay)
+
+        vm.updateItem(weeklyTask, "weekly-parent", weeklyTask.title, weeklyTask.kind, weeklyTask.icon, null, null, explicitScheduledDay = 5)
+        awaitUntil { repo.getById("inherited")?.explicitScheduledDay == 5 }
+        val weeklyTaskWithOwnDay = repo.getById("inherited")!!
+        assertEquals(9 * 60, weeklyTaskWithOwnDay.effectiveScheduledTimeMinutes)
+
+        vm.updateItem(weeklyTaskWithOwnDay, "monthly-parent", weeklyTaskWithOwnDay.title, weeklyTaskWithOwnDay.kind, weeklyTaskWithOwnDay.icon, null, null)
+        awaitUntil { repo.getById("inherited")?.parentId == "monthly-parent" }
+        val monthlyTask = repo.getById("inherited")!!
+        assertEquals(null, monthlyTask.explicitScheduledDay)
+        assertEquals(12, monthlyTask.effectiveScheduledDay)
+        assertEquals(8 * 60, monthlyTask.effectiveScheduledTimeMinutes)
+        assertEquals(TaskRarity.UNCOMMON, monthlyTask.effectiveRarity)
     }
 
     @Test

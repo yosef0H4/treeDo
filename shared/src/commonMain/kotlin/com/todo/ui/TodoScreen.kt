@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -125,6 +129,7 @@ import com.composables.icons.tabler.outline.Medal
 import com.composables.icons.tabler.outline.Repeat
 import com.composables.icons.tabler.outline.ShieldStar
 import com.composables.icons.tabler.outline.Sparkles
+import com.composables.icons.tabler.outline.Ghost
 import com.composables.icons.tabler.outline.Trophy
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
@@ -181,6 +186,9 @@ private data class EditorDialogState(
     val cadence: RootCadence,
     val explicitRarity: TaskRarity?,
     val explicitVanished: Boolean?,
+    val effectiveMinutes: Int,
+    val effectiveRarity: TaskRarity,
+    val effectiveVanished: Boolean,
     val hasChildren: Boolean = false,
     val rotationChildren: List<com.todo.viewmodel.RotationChildUi> = emptyList(),
     val selectedRotationChildId: String? = null,
@@ -255,7 +263,7 @@ fun TodoScreen(
                         onNavigateEditorPath = onNavigateEditorPath,
                         onToggleExpanded = onToggleExpanded,
                         onAddChild = { parent ->
-                            activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, NodeKind.TASK, null, parent.item.effectiveScheduledDay, parent.cadence, null, null))
+                            activeSheet = RailSheet.Edit(EditorDialogState(parent.item.id, null, "", parent.item.icon, NodeKind.TASK, null, parent.item.effectiveScheduledDay, parent.cadence, null, null, parent.item.effectiveScheduledTimeMinutes, parent.item.effectiveRarity, parent.item.effectiveVanished))
                         },
                         onDelete = onDeleteItem,
                         onEdit = { row ->
@@ -272,6 +280,9 @@ fun TodoScreen(
                                     cadence = row.cadence,
                                     explicitRarity = item.explicitRarity,
                                     explicitVanished = item.explicitVanished,
+                                    effectiveMinutes = item.effectiveScheduledTimeMinutes,
+                                    effectiveRarity = item.effectiveRarity,
+                                    effectiveVanished = item.effectiveVanished,
                                     hasChildren = row.hasChildren,
                                     rotationChildren = row.rotationChildOptions,
                                     selectedRotationChildId = row.selectedRotationChildId,
@@ -312,7 +323,7 @@ fun TodoScreen(
                             parent?.path?.startsWith("weekly") == true -> RootCadence.WEEKLY
                             else -> RootCadence.DAILY
                         }
-                        activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", parent?.icon ?: DEFAULT_ICON, NodeKind.TASK, null, null, cadence, null, null), quickAdd = true)
+                        activeSheet = RailSheet.Edit(EditorDialogState(parentId, null, "", parent?.icon ?: DEFAULT_ICON, NodeKind.TASK, null, null, cadence, null, null, parent?.effectiveScheduledTimeMinutes ?: 7 * 60, parent?.effectiveRarity ?: TaskRarity.RARE, parent?.effectiveVanished ?: false), quickAdd = true)
                     },
                     onUndo = onUndo,
                     onRedo = onRedo,
@@ -350,6 +361,14 @@ fun TodoScreen(
                         }
                         onDeleteItem(it.id)
                     }
+                    activeSheet = null
+                },
+                onMarkSuccess = { item ->
+                    onMarkSuccess(item)
+                    activeSheet = null
+                },
+                onMarkSkip = { item ->
+                    onMarkSkip(item)
                     activeSheet = null
                 },
                 onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, explicitVanished, explicitDay, rotationChildId, deleteChildren ->
@@ -506,53 +525,33 @@ private fun RailMainSwipeRow(
     effects: RailEffects?,
 ) {
     var pendingOutcome by remember(row.item.id, row.item.nextDueAt) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
-    val actionScope = rememberCoroutineScope()
     // Written on every placement, read only at the moment of completion — never stale.
     var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val density = LocalDensity.current.density
     val rarityColor = railRarityColor(row.rarityToken)
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when {
-                value == SwipeToDismissBoxValue.Settled || pendingOutcome != null -> false
-                else -> {
-                    // Capture while the task is still in its resting layout position. By the
-                    // time the confirmation delay ends, the swipe has moved it off-screen.
-                    val completionOrigin = if (value == SwipeToDismissBoxValue.StartToEnd) {
-                        effects?.completionOrigin(rowCoordinates)
-                    } else null
-                    pendingOutcome = value
-                    actionScope.launch {
-                        when (value) {
-                            SwipeToDismissBoxValue.StartToEnd -> {
-                                if (effects != null && completionOrigin != null) {
-                                    effects.launchCompletion(
-                                        completionOrigin,
-                                        rarityColor,
-                                        density,
-                                        completionParticleCount(row.basePoints),
-                                    )
-                                    // Commit the score right after the scatter pop, before any spark
-                                    // lands — the ring withholds the delta and releases it per spark.
-                                    delay(COMPLETION_COMMIT_DELAY_MILLIS)
-                                }
-                                onMarkSuccess(row.item)
-                            }
-                            SwipeToDismissBoxValue.EndToStart -> {
-                                delay(1_000)
-                                onMarkSkip(row.item)
-                            }
-                            SwipeToDismissBoxValue.Settled -> Unit
-                        }
-                    }
-                    // Accept the anchor transition so crossing the threshold finishes the motion
-                    // all the way to that edge. The exposed check/skip background is the locked,
-                    // committed state until the occurrence is replaced.
-                    true
+    val dismissState = rememberSwipeToDismissBoxState()
+    LaunchedEffect(dismissState.currentValue, pendingOutcome) {
+        val value = dismissState.currentValue
+        if (value == SwipeToDismissBoxValue.Settled || pendingOutcome != null) return@LaunchedEffect
+        // Commit only after the drag settles at an enabled anchor, then lock the row until the
+        // occurrence is replaced. This replaces the deprecated transition-veto callback.
+        val completionOrigin = if (value == SwipeToDismissBoxValue.StartToEnd) effects?.completionOrigin(rowCoordinates) else null
+        pendingOutcome = value
+        when (value) {
+            SwipeToDismissBoxValue.StartToEnd -> {
+                if (effects != null && completionOrigin != null) {
+                    effects.launchCompletion(completionOrigin, rarityColor, density, completionParticleCount(row.basePoints))
+                    delay(COMPLETION_COMMIT_DELAY_MILLIS)
                 }
+                onMarkSuccess(row.item)
             }
-        },
-    )
+            SwipeToDismissBoxValue.EndToStart -> {
+                delay(1_000)
+                onMarkSkip(row.item)
+            }
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
+    }
     SwipeToDismissBox(
         state = dismissState,
         // Crossing either threshold commits exactly one outcome. Lock the anchored drag until
@@ -905,33 +904,22 @@ private fun RailMainList(
         // settled state when the task comes back with its new due time.
         items(stack, key = { "${it.item.id}:${it.item.nextDueAt}:${it.item.updatedAt}" }) { row ->
             var pendingOutcome by remember(row.item.id) { mutableStateOf<SwipeToDismissBoxValue?>(null) }
-            val actionScope = rememberCoroutineScope()
-            val dismissState = rememberSwipeToDismissBoxState(
-                confirmValueChange = { value ->
-                    when {
-                        value == SwipeToDismissBoxValue.Settled -> false
-                        pendingOutcome != null -> false
-                        else -> {
-                            // A dismissed row remains visible briefly as explicit feedback. The
-                            // local gate prevents another gesture from awarding/skipping it again
-                            // while persistence and the next list emission are still in flight.
-                            pendingOutcome = value
-                            actionScope.launch {
-                                delay(1_000)
-                                dismissedDueAts = dismissedDueAts + (row.item.id to row.item.nextDueAt)
-                                when (value) {
-                                    SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
-                                    SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
-                                    SwipeToDismissBoxValue.Settled -> Unit
-                                }
-                            }
-                            true
-                        }
-                    }
-                },
-            )
+            val dismissState = rememberSwipeToDismissBoxState()
+            LaunchedEffect(dismissState.currentValue, pendingOutcome) {
+                val value = dismissState.currentValue
+                if (value == SwipeToDismissBoxValue.Settled || pendingOutcome != null) return@LaunchedEffect
+                pendingOutcome = value
+                delay(1_000)
+                dismissedDueAts = dismissedDueAts + (row.item.id to row.item.nextDueAt)
+                when (value) {
+                    SwipeToDismissBoxValue.StartToEnd -> onMarkSuccess(row.item)
+                    SwipeToDismissBoxValue.EndToStart -> onMarkSkip(row.item)
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
+            }
             SwipeToDismissBox(
                 state = dismissState,
+                gesturesEnabled = pendingOutcome == null,
                 backgroundContent = {
                     val reveal by animateColorAsState(
                         when (dismissState.targetValue) {
@@ -985,7 +973,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                     Text("+${row.basePoints}", color = rc, fontFamily = sans, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (row.item.effectiveVanished) {
-                    Icon(Tabler.Outline.Sparkles, "Vanishes after resolving", tint = RailColors.warning, modifier = Modifier.size(14.dp))
+                    Icon(Tabler.Outline.Ghost, "Vanishes after resolving", tint = RailColors.warning, modifier = Modifier.size(14.dp))
                 }
                 Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
             }
@@ -1299,7 +1287,7 @@ private fun RailEditorTree(
                             modifier = Modifier.size(tokens.nodeTypeIconSize).semantics { contentDescription = "Node type $nodeTypeDescription" },
                         )
                         if (row.item.effectiveVanished) {
-                            Icon(Tabler.Outline.Sparkles, "Inherited or explicit vanished", tint = RailColors.warning, modifier = Modifier.size(tokens.nodeTypeIconSize))
+                            Icon(Tabler.Outline.Ghost, "Vanishes after resolving", tint = RailColors.warning, modifier = Modifier.size(tokens.nodeTypeIconSize))
                         }
                         row.rotationSlotIndex?.let { slot ->
                             Text(
@@ -1439,7 +1427,10 @@ private fun RailLocationAutocomplete(
             },
             label = { Text("Location — type to search") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) showSuggestions = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .bringIntoViewOnFocus()
+                .onFocusChanged { if (it.isFocused) showSuggestions = true },
             colors = railFieldColors(),
             trailingIcon = { Icon(Icons.Default.ExpandMore, "Location suggestions", tint = RailColors.dim) },
             supportingText = if (!showSuggestions || query == selectedPath) null else ({ Text("Select a suggested location") }),
@@ -1475,6 +1466,8 @@ private fun RailEditSheet(
     openTimePicker: ((currentMinutes: Int, onSelected: (Int) -> Unit) -> Unit)?,
     onDismiss: () -> Unit,
     onDelete: (TodoItem?) -> Unit,
+    onMarkSuccess: (TodoItem) -> Unit,
+    onMarkSkip: (TodoItem) -> Unit,
     onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?, Boolean?, Int?, String?, Boolean) -> Unit,
     sans: FontFamily,
     mono: FontFamily,
@@ -1486,8 +1479,8 @@ private fun RailEditSheet(
     var icon by remember(state) { mutableStateOf(state.icon) }
     var kind by remember(state) { mutableStateOf(state.kind) }
     var hasTime by remember(state) { mutableStateOf(state.item?.id == DAY_ROOT_ID || state.explicitMinutes != null) }
-    var hour by remember(state) { mutableIntStateOf(state.explicitMinutes?.div(60) ?: 7) }
-    var minute by remember(state) { mutableIntStateOf(state.explicitMinutes?.rem(60) ?: 0) }
+    var hour by remember(state) { mutableIntStateOf((state.explicitMinutes ?: state.effectiveMinutes).div(60)) }
+    var minute by remember(state) { mutableIntStateOf((state.explicitMinutes ?: state.effectiveMinutes).rem(60)) }
     var explicitMinutes by remember(state) { mutableStateOf(state.explicitMinutes) }
     var explicitDay by remember(state) { mutableStateOf(state.explicitDay) }
     var rarity by remember(state) { mutableStateOf(state.explicitRarity) }
@@ -1495,6 +1488,14 @@ private fun RailEditSheet(
     var rotationChildId by remember(state) { mutableStateOf(state.selectedRotationChildId) }
     var confirmDestructiveConversion by remember(state) { mutableStateOf(false) }
     val isRoot = state.item?.isFixedRoot == true
+    val inheritedLocation = locations.firstOrNull { it.id == parentId }
+    val inheritedMinutes = inheritedLocation?.effectiveScheduledTimeMinutes ?: state.effectiveMinutes
+    val inheritedRarity = inheritedLocation?.effectiveRarity ?: state.effectiveRarity
+    val inheritedVanished = inheritedLocation?.effectiveVanished ?: state.effectiveVanished
+    val deadlineIsInherited = when (timeInputMode) {
+        TimeInputMode.NATIVE_PICKER -> explicitMinutes == null
+        TimeInputMode.MANUAL_AM_PM -> !hasTime
+    }
     val duplicateTitle = taskNames.any {
         it.parentId == parentId && it.id != state.item?.id && TaskTree.normalizedTitle(it.title) == TaskTree.normalizedTitle(title)
     }
@@ -1503,7 +1504,7 @@ private fun RailEditSheet(
         onConfirm(
             parentId,
             state.item,
-            if (isRoot) state.item!!.title else title,
+            if (isRoot) state.item.title else title,
             icon,
             kind,
             when (timeInputMode) {
@@ -1520,8 +1521,8 @@ private fun RailEditSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = RailColors.sheet) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(if (state.item == null) "Add" else "Edit", color = RailColors.text, fontFamily = sans, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
@@ -1530,7 +1531,13 @@ private fun RailEditSheet(
                     locations = locations,
                     movingItem = state.item,
                     selectedId = parentId,
-                    onSelect = { parentId = it },
+                    onSelect = { id ->
+                        parentId = id
+                        if (!hasTime) locations.firstOrNull { it.id == id }?.effectiveScheduledTimeMinutes?.let { minutes ->
+                            hour = minutes / 60
+                            minute = minutes % 60
+                        }
+                    },
                     onResolvedChange = { locationResolved = it },
                     mono = mono,
                 )
@@ -1542,7 +1549,7 @@ private fun RailEditSheet(
                     value = icon,
                     onValueChange = { icon = it.take(4) },
                     label = { Text("Icon") },
-                    modifier = Modifier.width(96.dp),
+                    modifier = Modifier.width(96.dp).bringIntoViewOnFocus(),
                     singleLine = true,
                     isError = icon.isBlank(),
                     colors = railFieldColors(),
@@ -1551,7 +1558,7 @@ private fun RailEditSheet(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Name") },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).bringIntoViewOnFocus(),
                     singleLine = true,
                     enabled = !isRoot,
                     isError = titleError != null,
@@ -1565,6 +1572,17 @@ private fun RailEditSheet(
                 FilterChip(selected = kind == NodeKind.FOLDER, onClick = { if (!isRoot) kind = NodeKind.FOLDER }, label = { Text("Folder") }, enabled = !isRoot, colors = railChipColors())
                 FilterChip(selected = kind == NodeKind.ROTATING_FOLDER, onClick = { if (!isRoot) kind = NodeKind.ROTATING_FOLDER }, label = { Text("Rotating") }, enabled = !isRoot, colors = railChipColors())
             }
+            Text(
+                when (kind) {
+                    NodeKind.TASK -> "Earns or loses points"
+                    NodeKind.TASK_FOLDER -> "Groups scored tasks"
+                    NodeKind.FOLDER -> "Organize only"
+                    NodeKind.ROTATING_FOLDER -> "One child active at a time"
+                },
+                color = RailColors.dim,
+                fontFamily = sans,
+                fontSize = 11.sp,
+            )
             val selectedCadence = when {
                 locations.firstOrNull { it.id == parentId }?.path?.startsWith("monthly") == true -> RootCadence.MONTHLY
                 locations.firstOrNull { it.id == parentId }?.path?.startsWith("weekly") == true -> RootCadence.WEEKLY
@@ -1580,10 +1598,16 @@ private fun RailEditSheet(
                     modifier = Modifier.width(180.dp),
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = vanished == false, onClick = { vanished = if (vanished == false && !isRoot) null else false }, label = { Text("Repeat") }, colors = railChipColors())
-                FilterChip(selected = vanished == true, onClick = { vanished = if (vanished == true && !isRoot) null else true }, label = { Text("Vanished") }, colors = railChipColors())
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("After outcome", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+                if (vanished == null && !isRoot) InheritedLabel(sans)
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val effectiveVanished = vanished ?: inheritedVanished
+                FilterChip(selected = !effectiveVanished, onClick = { vanished = if (vanished == false && !isRoot) null else false }, label = { Text("Repeat") }, colors = inheritedChipColors(vanished == null && !isRoot))
+                FilterChip(selected = effectiveVanished, onClick = { vanished = if (vanished == true && !isRoot) null else true }, label = { Text("Vanished") }, colors = inheritedChipColors(vanished == null && !isRoot))
+            }
+            Text(if ((vanished ?: inheritedVanished)) "Disappears after outcome" else "Repeats after outcome", color = RailColors.dim, fontFamily = sans, fontSize = 11.sp)
             if (kind == NodeKind.ROTATING_FOLDER && state.item != null) {
                 Text("Current rotation", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
                 if (state.rotationChildren.isEmpty()) {
@@ -1603,28 +1627,33 @@ private fun RailEditSheet(
                     }
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Deadline", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+                if (deadlineIsInherited && !isRoot) InheritedLabel(sans)
+            }
             when (timeInputMode) {
                 TimeInputMode.NATIVE_PICKER -> {
-                    OutlinedButton(
-                        onClick = {
-                            val initial = explicitMinutes ?: (7 * 60)
-                            openTimePicker?.invoke(initial) {
-                                explicitMinutes = it
-                                hasTime = true
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(explicitMinutes?.let(RecurringTaskScheduler::formatEditorTime) ?: "No timeout", color = RailColors.text)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val initial = explicitMinutes ?: inheritedMinutes
+                                openTimePicker?.invoke(initial) {
+                                    explicitMinutes = it
+                                    hasTime = true
+                                }
+                            },
+                        ) {
+                            Text((explicitMinutes ?: inheritedMinutes).let(RecurringTaskScheduler::formatEditorTime), color = if (deadlineIsInherited && !isRoot) RailColors.warning else RailColors.text)
+                        }
                     }
                     if (!isRoot && explicitMinutes != null) {
-                        TextButton(onClick = { explicitMinutes = null; hasTime = false }) { Text("Clear timeout", color = RailColors.dim) }
+                        TextButton(onClick = { explicitMinutes = null; hasTime = false }) { Text("Inherit", color = RailColors.dim) }
                     }
                 }
                 TimeInputMode.MANUAL_AM_PM -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { hasTime = true }) {
-                            Text(if (hasTime) RecurringTaskScheduler.formatEditorTime(hour * 60 + minute) else "No timeout", color = RailColors.text, fontFamily = mono)
+                            Text(if (hasTime) RecurringTaskScheduler.formatEditorTime(hour * 60 + minute) else RecurringTaskScheduler.formatEditorTime(inheritedMinutes), color = if (!hasTime && !isRoot) RailColors.warning else RailColors.text, fontFamily = mono)
                         }
                         if (!isRoot && hasTime) {
                             TextButton(onClick = { hasTime = false }) { Text("Clear", color = RailColors.dim) }
@@ -1642,16 +1671,21 @@ private fun RailEditSheet(
                     }
                 }
             }
+            Text("Miss it: points lost", color = RailColors.dim, fontFamily = sans, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Rarity", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+                if (rarity == null && !isRoot) InheritedLabel(sans)
+            }
             TaskRarity.entries.chunked(3).forEach { rarityRow ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     rarityRow.forEach { option ->
                         FilterChip(
-                            selected = rarity == option,
+                            selected = (rarity ?: inheritedRarity) == option,
                             onClick = { rarity = if (rarity == option && !isRoot) null else option },
                             label = { Text(RankingSystem.rarityLabel(option)) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = railRarityColor(option).copy(alpha = 0.25f),
-                                selectedLabelColor = railRarityColor(option),
+                                selectedContainerColor = railRarityColor(option).copy(alpha = if (rarity == null && !isRoot) 0.12f else 0.25f),
+                                selectedLabelColor = if (rarity == null && !isRoot) RailColors.warning else railRarityColor(option),
                                 labelColor = RailColors.dim,
                                 containerColor = RailColors.field,
                             ),
@@ -1659,8 +1693,13 @@ private fun RailEditSheet(
                     }
                 }
             }
+            Text(if ((rarity ?: inheritedRarity) == TaskRarity.COMMON) "Reminder — no points" else "More rare = more points", color = RailColors.dim, fontFamily = sans, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 if (!isRoot) {
+                    if (state.item?.kind == NodeKind.TASK) {
+                        TextButton(onClick = { onMarkSuccess(state.item) }) { Text("Complete", color = RailColors.green) }
+                        TextButton(onClick = { onMarkSkip(state.item) }) { Text("Skip", color = RailColors.warning) }
+                    }
                     TextButton(onClick = { onDelete(state.item) }, enabled = state.item != null) { Text("Delete", color = RailColors.danger) }
                 }
                 Spacer(Modifier.weight(1f))
@@ -1671,7 +1710,7 @@ private fun RailEditSheet(
                         else submit(false)
                     },
                     enabled = (titleError == null || isRoot) && (locationResolved || isRoot) && icon.isNotBlank() && when (timeInputMode) {
-                        TimeInputMode.NATIVE_PICKER -> explicitMinutes != null || isRoot
+                        TimeInputMode.NATIVE_PICKER -> explicitMinutes != null || !isRoot
                         TimeInputMode.MANUAL_AM_PM -> hasTime || !isRoot
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RailColors.green, contentColor = RailColors.bg),
@@ -1697,7 +1736,7 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
     val parsed = text.toIntOrNull()
     val isValid = parsed != null && parsed in min..max
     fun commit() {
-        if (isValid) onValueChange(parsed!!)
+        if (isValid) onValueChange(parsed)
         else text = value.toString().padStart(2, '0')
     }
     OutlinedTextField(
@@ -1708,7 +1747,7 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
             text.toIntOrNull()?.takeIf { it in min..max }?.let(onValueChange)
         },
         label = { Text(label) },
-        modifier = modifier.onFocusChanged { if (!it.isFocused) commit() },
+        modifier = modifier.bringIntoViewOnFocus().onFocusChanged { if (!it.isFocused) commit() },
         singleLine = true,
         isError = text.isNotEmpty() && !isValid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1789,6 +1828,28 @@ private fun railChipColors() = FilterChipDefaults.filterChipColors(
     labelColor = RailColors.dim,
     containerColor = RailColors.field,
 )
+
+@Composable
+private fun inheritedChipColors(inherited: Boolean) = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = (if (inherited) RailColors.warning else RailColors.green).copy(alpha = 0.18f),
+    selectedLabelColor = if (inherited) RailColors.warning else RailColors.green,
+    labelColor = RailColors.dim,
+    containerColor = RailColors.field,
+)
+
+@Composable
+private fun InheritedLabel(sans: FontFamily) {
+    Text("Inherited", color = RailColors.warning, fontFamily = sans, fontSize = 13.sp)
+}
+
+@Composable
+private fun Modifier.bringIntoViewOnFocus(): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    return bringIntoViewRequester(requester).onFocusChanged { focusState ->
+        if (focusState.isFocused) scope.launch { requester.bringIntoView() }
+    }
+}
 
 private fun isPm(hour24: Int): Boolean = hour24 >= 12
 
