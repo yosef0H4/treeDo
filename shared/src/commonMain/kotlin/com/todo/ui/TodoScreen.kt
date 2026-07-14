@@ -434,21 +434,33 @@ private fun RailMainOverview(uiState: UiState, onMarkSuccess: (TodoItem) -> Unit
         Spacer(Modifier.weight(1f))
         RailMainViewSwitcher(selectedView, view.rootId, mono, onSelect = { selectedView = it }, onOpenRoot = onOpenRoot)
         Column(
-            // Reserve four row slots so the switcher holds one spot; heightIn (not a hard height)
-            // lets unusually tall rows grow instead of squeezing the bottom row.
+            // Four fixed slots keep the mode rail and task controls stationary while switching
+            // between cadence views. Only unused lanes are framed, so the marker cannot obscure
+            // task content while empty capacity still reads as intentional.
             Modifier.fillMaxWidth().heightIn(min = MAIN_ROW_HEIGHT * MAIN_VISIBLE_ROWS).padding(bottom = 8.dp),
             verticalArrangement = Arrangement.Bottom,
         ) {
-            if (rows.isEmpty()) {
-                Text("No ${view.title.lowercase()} tasks", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-            }
-            rows.forEach { row ->
-                key("${view.key}:${row.item.id}:${row.item.nextDueAt}") {
-                    RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
+            val slots = List((MAIN_VISIBLE_ROWS - rows.size).coerceAtLeast(0)) { null } + rows
+            slots.forEachIndexed { index, row ->
+                key(row?.let { "${view.key}:${it.item.id}:${it.item.nextDueAt}" } ?: "${view.key}:empty:$index") {
+                    if (row == null) RailReservedFocusSlot()
+                    else RailMainSwipeRow(row, onMarkSuccess, onMarkSkip, serif, sans, mono, effects)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun RailReservedFocusSlot() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(MAIN_ROW_HEIGHT)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(RailColors.rail.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+            .border(1.5.dp, RailColors.faint.copy(alpha = 0.90f), RoundedCornerShape(10.dp)),
+    )
 }
 
 /** Horizontal view switcher beneath the rank ring; the active view's tree gets an edit affordance. */
