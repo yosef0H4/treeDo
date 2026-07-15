@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
@@ -1373,10 +1374,20 @@ private fun RailEditorTree(
                         }
                         if (row.canExpand) {
                             if (perfMode) {
-                                Text(if (row.item.isExpanded) "▴" else "▸", color = RailColors.dim, fontSize = tokens.chevronSize)
+                                Icon(
+                                    if (row.item.isExpanded) Icons.Default.KeyboardArrowUp else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    if (row.item.isExpanded) "Collapse folder" else "Expand folder",
+                                    tint = RailColors.dim,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             } else {
                                 val chevronRotation by animateFloatAsState(if (row.item.isExpanded) -90f else 0f, tween(180), label = "chevron")
-                                Text("▸", color = RailColors.dim, fontSize = tokens.chevronSize, modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    if (row.item.isExpanded) "Collapse folder" else "Expand folder",
+                                    tint = RailColors.dim,
+                                    modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = chevronRotation },
+                                )
                             }
                         }
                     }
