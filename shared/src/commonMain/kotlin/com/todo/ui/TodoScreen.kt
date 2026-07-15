@@ -1774,7 +1774,11 @@ private fun RailEditSheet(
 
 @Composable
 private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValueChange: (Int) -> Unit, modifier: Modifier = Modifier) {
-    var text by remember(label, value) { mutableStateOf(value.toString().padStart(2, '0')) }
+    var text by remember(label) { mutableStateOf(value.toString().padStart(2, '0')) }
+    var isFocused by remember(label) { mutableStateOf(false) }
+    LaunchedEffect(value, isFocused) {
+        if (!isFocused) text = value.toString().padStart(2, '0')
+    }
     val parsed = text.toIntOrNull()
     val isValid = parsed != null && parsed in min..max
     fun commit() {
@@ -1789,7 +1793,10 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
             text.toIntOrNull()?.takeIf { it in min..max }?.let(onValueChange)
         },
         label = { Text(label) },
-        modifier = modifier.bringIntoViewOnFocus().onFocusChanged { if (!it.isFocused) commit() },
+        modifier = modifier.bringIntoViewOnFocus().onFocusChanged {
+            isFocused = it.isFocused
+            if (!it.isFocused) commit()
+        },
         singleLine = true,
         isError = text.isNotEmpty() && !isValid,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
