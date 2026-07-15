@@ -551,7 +551,9 @@ private fun RailMainSwipeRow(
     val density = LocalDensity.current.density
     val rarityColor = railRarityColor(row.rarityToken)
     val dismissState = rememberSwipeToDismissBoxState()
-    LaunchedEffect(dismissState.currentValue, pendingOutcome) {
+    // Keyed on the settled anchor only. pendingOutcome must NOT be a key: it is written below,
+    // and keying on it restarts this effect mid-delay, cancelling the commit it was about to make.
+    LaunchedEffect(dismissState.currentValue) {
         val value = dismissState.currentValue
         if (value == SwipeToDismissBoxValue.Settled || pendingOutcome != null) return@LaunchedEffect
         // Commit only after the drag settles at an enabled anchor, then lock the row until the
