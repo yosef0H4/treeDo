@@ -151,6 +151,7 @@ import com.todo.model.TodoItem
 import com.todo.ui.theme.RailColors
 import com.todo.ui.theme.RailEditorTokens
 import com.todo.ui.theme.RailOceanBackground
+import com.todo.ui.theme.RailRankAmbience
 import com.todo.ui.theme.elementScrim
 import com.todo.ui.theme.railEmojiFamily
 import com.todo.ui.theme.railDeadlineColor
@@ -250,9 +251,24 @@ fun TodoScreen(
     val perfMode = uiState.settings.performanceMode
     val effects = remember { RailEffects() }
 
+    val currentRank = uiState.rankProgress.rank
+    val rankAccent = rankAccent(currentRank)
+    val rankIntensity = currentRank.ordinal / (Rank.entries.size - 1).toFloat()
+    // Fire the promotion ceremony only when the rank actually climbs (never on first frame, never
+    // on a demotion). `seenRank` starts at the current rank, so the initial keyed run is a no-op.
+    var seenRank by remember { mutableStateOf(currentRank) }
+    var ceremonyRank by remember { mutableStateOf<Rank?>(null) }
+    LaunchedEffect(currentRank) {
+        if (currentRank.ordinal > seenRank.ordinal) ceremonyRank = currentRank
+        seenRank = currentRank
+    }
+
     MaterialTheme(colorScheme = RailDarkScheme) {
         Box(Modifier.fillMaxSize().background(RailColors.bg)) {
             RailOceanBackground(Modifier.fillMaxSize(), animated = !perfMode)
+            // The rank's presence, layered over the ocean without altering it — stronger the
+            // higher the rank. Static-only in performance mode.
+            RailRankAmbience(rankAccent, rankIntensity, Modifier.fillMaxSize(), animated = !perfMode)
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f)) {
                 if (uiState.mode == ScreenMode.MAIN) {
@@ -346,6 +362,16 @@ fun TodoScreen(
             }
             // In performance mode the overlay (and its frame loop) is never composed at all.
             if (!perfMode) CompletionEffectOverlay(effects.completion, Modifier.fillMaxSize())
+            // Promotion ceremony: composed only while a rank-up is playing, then clears itself.
+            ceremonyRank?.let { promoted ->
+                RankUpCeremony(
+                    rank = promoted,
+                    accent = rankAccent(promoted),
+                    intensity = promoted.ordinal / (Rank.entries.size - 1).toFloat(),
+                    animated = !perfMode,
+                    onDone = { ceremonyRank = null },
+                )
+            }
         }
 
         // A deletion or kind change can invalidate the focused root. The view model falls back

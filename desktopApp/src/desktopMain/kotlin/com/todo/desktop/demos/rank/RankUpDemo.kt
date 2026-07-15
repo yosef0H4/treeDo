@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -129,7 +133,7 @@ fun RankUpDemo() {
 
     var rankIndex by remember { mutableIntStateOf(1) }
     var ceremonyKey by remember { mutableIntStateOf(0) }
-    val rank = RANKS[rankIndex]
+    val rank = RankLadder[rankIndex]
     val tierT = rank.tier / 6f
 
     // Sequence-driven values.
@@ -191,7 +195,7 @@ fun RankUpDemo() {
         }
         // 3 — SETTLE, then auto-advance to the next promotion.
         delay(2600)
-        rankIndex = (rankIndex + 1) % RANKS.size
+        rankIndex = (rankIndex + 1) % RankLadder.size
         if (rankIndex == 0) rankIndex = 1
         ceremonyKey++
     }
@@ -201,7 +205,7 @@ fun RankUpDemo() {
             .fillMaxSize()
             .background(RankRail.bg)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                rankIndex = (rankIndex + 1) % RANKS.size
+                rankIndex = (rankIndex + 1) % RankLadder.size
                 if (rankIndex == 0) rankIndex = 1
                 ceremonyKey++
             }
@@ -235,6 +239,16 @@ fun RankUpDemo() {
         }
 
         Column(Modifier.fillMaxSize()) {
+            // Real top bar: rank name tracks the ceremony, chrome icons stay put.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().elementScrim().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 12.dp),
+            ) {
+                Text(rank.label, color = rank.color.copy(alpha = 0.4f + 0.6f * stamp.value), fontFamily = serif, fontSize = 18.sp)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Outlined.Sync, "Sync", tint = RankRail.faint, modifier = Modifier.padding(end = 16.dp))
+                Icon(Icons.Outlined.Settings, "Settings", tint = RankRail.faint)
+            }
             // Ceremony block — centered in the upper half, info-only zone.
             Column(
                 Modifier.fillMaxWidth().weight(1f),

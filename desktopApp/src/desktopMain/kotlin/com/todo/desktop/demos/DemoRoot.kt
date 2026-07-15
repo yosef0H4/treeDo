@@ -16,6 +16,7 @@ import com.todo.desktop.demos.rank.ArcDemo
 import com.todo.desktop.demos.rank.ConstellationDemo
 import com.todo.desktop.demos.rank.LedgerDemo
 import com.todo.desktop.demos.rank.PlaqueDemo
+import com.todo.desktop.demos.rank.RankAmbienceDemo
 import com.todo.desktop.demos.rank.RankUpDemo
 import com.todo.desktop.demos.rank.StripDemo
 
@@ -50,6 +51,7 @@ fun DemoRoot(variant: Int, mode: DemoMode) {
         20 -> DriftDemo()
         21 -> OceanAnimatedDemo()
         22 -> RankUpDemo()
+        23 -> RankAmbienceDemo()
         else -> RailDemo(mode)
     }
 }

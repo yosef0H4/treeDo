@@ -279,6 +279,28 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
         Spacer(Modifier.height(1))
         Text("${rankGlyph(uiState.rankProgress.rank)} ${uiState.rankProgress.rank.name.replace('_', ' ')}  ${uiState.rankProgress.mmrRemaining} mmr left", color = HeaderColor)
         Text(progressBar(uiState.rankProgress.progress), color = HeaderColor)
+        // Text-mode counterpart of the desktop app's rank-up ceremony: a transient banner when
+        // the rank climbs (promotions only — demotions stay silent, matching the desktop app).
+        var seenRank by remember { mutableStateOf(uiState.rankProgress.rank) }
+        var celebratedRank by remember { mutableStateOf<com.todo.model.Rank?>(null) }
+        LaunchedEffect(uiState.rankProgress.rank) {
+            val rank = uiState.rankProgress.rank
+            if (rank.ordinal > seenRank.ordinal) {
+                celebratedRank = rank
+                seenRank = rank
+                delay(4_000)
+                celebratedRank = null
+            } else {
+                seenRank = rank
+            }
+        }
+        celebratedRank?.let { promoted ->
+            Text(
+                "${rankGlyph(promoted)}  R A N K   U P  —  ${promoted.name.replace('_', ' ')}  ${rankGlyph(promoted)}",
+                textStyle = TextStyle.Bold,
+                color = AccentColor,
+            )
+        }
         Spacer(Modifier.height(1))
 
         when (val currentMode = mode) {
