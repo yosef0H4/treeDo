@@ -260,6 +260,8 @@ object TaskTree {
             id = id, parentId = null, title = title, icon = icon, kind = NodeKind.TASK_FOLDER,
             explicitScheduledTimeMinutes = deadlineMinutes, effectiveScheduledTimeMinutes = deadlineMinutes,
             explicitScheduledDay = day, effectiveScheduledDay = day, nextDueAt = null,
+            explicitReminderOffsetsMinutes = TaskReminders.defaults(rootCadence(id)),
+            effectiveReminderOffsetsMinutes = TaskReminders.defaults(rootCadence(id)),
             explicitRarity = TaskRarity.RARE, effectiveRarity = TaskRarity.RARE,
             explicitVanished = vanished, effectiveVanished = vanished, isExpanded = true, createdAt = now, updatedAt = now,
         )
@@ -284,11 +286,12 @@ object TaskTree {
         val children = active.groupBy { it.parentId }
         val result = mutableListOf<TodoItem>()
 
-        fun walk(item: TodoItem, inheritedTime: Int, inheritedDay: Int?, inheritedRarity: TaskRarity, inheritedVanished: Boolean, cadence: RootCadence) {
+        fun walk(item: TodoItem, inheritedTime: Int, inheritedDay: Int?, inheritedRarity: TaskRarity, inheritedVanished: Boolean, inheritedReminders: List<Int>, cadence: RootCadence) {
             val effectiveTime = item.explicitScheduledTimeMinutes ?: inheritedTime
             val effectiveDay = item.explicitScheduledDay ?: inheritedDay
             val effectiveRarity = item.explicitRarity ?: inheritedRarity
             val effectiveVanished = item.explicitVanished ?: inheritedVanished
+            val effectiveReminders = TaskReminders.normalize(item.explicitReminderOffsetsMinutes ?: inheritedReminders)
             val childList = children[item.id].orEmpty().sortedWith(timelineSort())
             val nextDueAt = if (item.kind == NodeKind.TASK) {
                 val currentDue = item.nextDueAt ?: RecurringTaskScheduler.nextDueAt(cadence, effectiveDay, effectiveTime, now)
@@ -309,9 +312,10 @@ object TaskTree {
                 effectiveScheduledDay = effectiveDay,
                 effectiveRarity = effectiveRarity,
                 effectiveVanished = effectiveVanished,
+                effectiveReminderOffsetsMinutes = effectiveReminders,
                 nextDueAt = nextDueAt,
             )
-            childList.forEach { walk(it, effectiveTime, effectiveDay, effectiveRarity, effectiveVanished, cadence) }
+            childList.forEach { walk(it, effectiveTime, effectiveDay, effectiveRarity, effectiveVanished, effectiveReminders, cadence) }
         }
         ROOT_IDS_IN_EDITOR_ORDER.forEach { rootId ->
             val root = byId[rootId] ?: return@forEach
@@ -319,8 +323,9 @@ object TaskTree {
             val defaultDay = when (cadence) { RootCadence.DAILY -> null; else -> 1 }
             val defaultVanished = cadence != RootCadence.DAILY
             val defaultDeadline = if (cadence == RootCadence.DAILY) DEFAULT_DAILY_DEADLINE_MINUTES else DEFAULT_RECURRING_DEADLINE_MINUTES
-            val fixed = root.copy(kind = NodeKind.TASK_FOLDER, parentId = null, explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: defaultDeadline, explicitScheduledDay = root.explicitScheduledDay ?: defaultDay, explicitRarity = root.explicitRarity ?: TaskRarity.RARE, explicitVanished = root.explicitVanished ?: defaultVanished)
-            walk(fixed, fixed.explicitScheduledTimeMinutes ?: defaultDeadline, fixed.explicitScheduledDay, fixed.explicitRarity ?: TaskRarity.RARE, fixed.explicitVanished ?: defaultVanished, cadence)
+            val rootReminders = TaskReminders.normalize(root.explicitReminderOffsetsMinutes ?: TaskReminders.defaults(cadence))
+            val fixed = root.copy(kind = NodeKind.TASK_FOLDER, parentId = null, explicitScheduledTimeMinutes = root.explicitScheduledTimeMinutes ?: defaultDeadline, explicitScheduledDay = root.explicitScheduledDay ?: defaultDay, explicitRarity = root.explicitRarity ?: TaskRarity.RARE, explicitVanished = root.explicitVanished ?: defaultVanished, explicitReminderOffsetsMinutes = rootReminders)
+            walk(fixed, fixed.explicitScheduledTimeMinutes ?: defaultDeadline, fixed.explicitScheduledDay, fixed.explicitRarity ?: TaskRarity.RARE, fixed.explicitVanished ?: defaultVanished, rootReminders, cadence)
         }
         val deleted = items.filter { it.deleted }
         return result + deleted

@@ -1,6 +1,13 @@
 package com.todo.android
 
 import android.os.Bundle
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -18,6 +25,12 @@ import org.koin.androidx.compose.koinViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
+            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+        }
         setContent { MaterialTheme { TodoAndroidHost() } }
     }
 }
@@ -45,13 +58,14 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
         onMarkSuccess = viewModel::markSuccess,
         onMarkSkip = viewModel::markSkip,
         onToggleExpanded = viewModel::toggleExpanded,
-        onAddItem = viewModel::addItem,
-        onUpdateItem = viewModel::updateItem,
+        onAddItem = { parent, kind, title, icon, time, rarity, vanished, day, reminders -> viewModel.addItem(parent, kind, title, icon, time, rarity, vanished, day, reminders) },
+        onUpdateItem = { item, parent, title, kind, icon, time, rarity, vanished, deleteChildren, day, reminders -> viewModel.updateItem(item, parent, title, kind, icon, time, rarity, vanished, deleteChildren, day, reminders) },
         onDeleteItem = viewModel::deleteItem,
         onMoveItem = viewModel::moveItem,
         onSetRotationChild = viewModel::setRotationChild,
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
         onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+        onUpdateDeadlineResultNotifications = viewModel::updateDeadlineResultNotifications,
         onRememberQuickAddParent = viewModel::rememberQuickAddParent,
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,

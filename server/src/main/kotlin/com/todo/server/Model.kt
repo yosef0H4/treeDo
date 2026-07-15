@@ -21,6 +21,8 @@ data class RankingProfile(
 @Serializable
 data class AppSettings(
     val rankTargetMmr: Int = 12_000,
+    val performanceMode: Boolean = false,
+    val showDeadlineResultNotifications: Boolean = true,
     val updatedAt: Long = 0L,
 )
 
@@ -36,6 +38,8 @@ data class TodoItem(
     val explicitScheduledDay: Int? = null,
     val effectiveScheduledDay: Int? = null,
     val nextDueAt: Long?,
+    val explicitReminderOffsetsMinutes: List<Int>? = null,
+    val effectiveReminderOffsetsMinutes: List<Int> = emptyList(),
     val explicitRarity: TaskRarity?,
     val effectiveRarity: TaskRarity,
     val explicitVanished: Boolean? = null,

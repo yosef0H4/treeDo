@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -183,7 +183,7 @@ private fun ComposerBar(hint: String, sans: FontFamily) {
         Box(
             Modifier.size(44.dp).clip(CircleShape).background(Chat.green),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Send, "Add", tint = Chat.bg, modifier = Modifier.size(20.dp)) }
+        ) { Icon(Icons.AutoMirrored.Rounded.Send, "Add", tint = Chat.bg, modifier = Modifier.size(20.dp)) }
     }
 }
 

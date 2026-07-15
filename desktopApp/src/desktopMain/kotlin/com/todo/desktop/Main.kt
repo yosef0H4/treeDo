@@ -10,6 +10,7 @@ import com.todo.desktop.demos.DemoMode
 import com.todo.desktop.demos.DemoRoot
 import com.todo.di.desktopModule
 import com.todo.di.sharedModule
+import com.todo.reminders.DesktopReminderScheduler
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
 import org.koin.compose.KoinApplication
@@ -42,7 +43,13 @@ fun main() = application {
             DemoRoot(demoVariant, demoMode)
         } else {
             KoinApplication(configuration = koinConfiguration {
-                modules(desktopModule(), sharedModule("http://localhost:8080"))
+                modules(
+                    sharedModule(
+                        baseUrl = "http://localhost:8080",
+                        reminderScheduler = DesktopReminderScheduler(),
+                    ),
+                    desktopModule(),
+                )
             }) {
                 val viewModel = koinInject<TodoListViewModel>()
                 TodoApp(viewModel, initialMode = initialMode)

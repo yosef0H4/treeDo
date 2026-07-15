@@ -20,6 +20,10 @@ import org.koin.android.ext.android.inject
  */
 class WatchDataLayerService : WearableListenerService() {
 
+    private companion object {
+        val json = Json { ignoreUnknownKeys = true }
+    }
+
     private val receiver: WatchDataReceiver by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -30,8 +34,7 @@ class WatchDataLayerService : WearableListenerService() {
             ) {
                 val dataMap = DataMapItem.fromDataItem(event.dataItem).dataMap
                 val itemsJson = dataMap.getString("items_json") ?: continue
-                val items = Json { ignoreUnknownKeys = true }
-                    .decodeFromString<List<TodoItem>>(itemsJson)
+                val items = json.decodeFromString<List<TodoItem>>(itemsJson)
                 scope.launch { receiver.applyItems(items) }
             }
         }

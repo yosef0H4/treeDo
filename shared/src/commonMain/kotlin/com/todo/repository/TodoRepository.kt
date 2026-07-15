@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 class TodoRepository(private val db: TodoDatabase) : TodoStore {
@@ -29,6 +30,7 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         private const val PROFILE_UPDATED_AT_KEY = "profile_updated_at"
         private const val SETTINGS_RANK_TARGET_KEY = "settings_rank_target_mmr"
         private const val SETTINGS_PERFORMANCE_MODE_KEY = "settings_performance_mode"
+        private const val SETTINGS_DEADLINE_RESULTS_KEY = "settings_deadline_result_notifications"
         private const val SETTINGS_UPDATED_AT_KEY = "settings_updated_at"
         private const val LAST_QUICK_ADD_PARENT_KEY = "last_quick_add_parent"
     }
@@ -137,13 +139,15 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         val rankTarget = db.todoQueries.getSyncMeta(SETTINGS_RANK_TARGET_KEY).executeAsOneOrNull()?.toIntOrNull()
             ?: DEFAULT_RANK_TARGET_MMR
         val performanceMode = db.todoQueries.getSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY).executeAsOneOrNull()?.toBooleanStrictOrNull() ?: false
+        val showDeadlineResults = db.todoQueries.getSyncMeta(SETTINGS_DEADLINE_RESULTS_KEY).executeAsOneOrNull()?.toBooleanStrictOrNull() ?: true
         val updatedAt = db.todoQueries.getSyncMeta(SETTINGS_UPDATED_AT_KEY).executeAsOneOrNull()?.toLongOrNull() ?: 0L
-        AppSettings(rankTargetMmr = rankTarget, performanceMode = performanceMode, updatedAt = updatedAt)
+        AppSettings(rankTargetMmr = rankTarget, performanceMode = performanceMode, showDeadlineResultNotifications = showDeadlineResults, updatedAt = updatedAt)
     }
 
     override suspend fun setSettings(settings: AppSettings): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta(SETTINGS_RANK_TARGET_KEY, settings.rankTargetMmr.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY, settings.performanceMode.toString())
+        db.todoQueries.upsertSyncMeta(SETTINGS_DEADLINE_RESULTS_KEY, settings.showDeadlineResultNotifications.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_UPDATED_AT_KEY, settings.updatedAt.toString())
     }
 
@@ -173,6 +177,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
             explicitScheduledDay = item.explicitScheduledDay?.toLong(),
             effectiveScheduledDay = item.effectiveScheduledDay?.toLong(),
             nextDueAt = item.nextDueAt,
+            explicitReminderOffsetsMinutes = item.explicitReminderOffsetsMinutes?.let(Json::encodeToString),
+            effectiveReminderOffsetsMinutes = Json.encodeToString(item.effectiveReminderOffsetsMinutes),
             explicitRarity = item.explicitRarity?.name,
             effectiveRarity = item.effectiveRarity.name,
             explicitVanished = item.explicitVanished?.let { if (it) 1L else 0L },
@@ -202,6 +208,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         explicitScheduledDay = explicitScheduledDay?.toInt(),
         effectiveScheduledDay = effectiveScheduledDay?.toInt(),
         nextDueAt = nextDueAt,
+        explicitReminderOffsetsMinutes = explicitReminderOffsetsMinutes?.let { runCatching { Json.decodeFromString<List<Int>>(it) }.getOrNull() },
+        effectiveReminderOffsetsMinutes = runCatching { Json.decodeFromString<List<Int>>(effectiveReminderOffsetsMinutes) }.getOrDefault(emptyList()),
         explicitRarity = explicitRarity?.let { runCatching { TaskRarity.valueOf(it) }.getOrNull() },
         effectiveRarity = runCatching { TaskRarity.valueOf(effectiveRarity) }.getOrDefault(TaskRarity.RARE),
         explicitVanished = explicitVanished?.let { it != 0L },

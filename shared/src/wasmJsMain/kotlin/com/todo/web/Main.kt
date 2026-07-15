@@ -72,13 +72,14 @@ private fun BrowserApp(viewModel: TodoListViewModel) {
         onMarkSuccess = viewModel::markSuccess,
         onMarkSkip = viewModel::markSkip,
         onToggleExpanded = viewModel::toggleExpanded,
-        onAddItem = viewModel::addItem,
-        onUpdateItem = viewModel::updateItem,
+        onAddItem = { parent, kind, title, icon, time, rarity, vanished, day, reminders -> viewModel.addItem(parent, kind, title, icon, time, rarity, vanished, day, reminders) },
+        onUpdateItem = { item, parent, title, kind, icon, time, rarity, vanished, deleteChildren, day, reminders -> viewModel.updateItem(item, parent, title, kind, icon, time, rarity, vanished, deleteChildren, day, reminders) },
         onDeleteItem = viewModel::deleteItem,
         onMoveItem = viewModel::moveItem,
         onSetRotationChild = viewModel::setRotationChild,
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
         onUpdatePerformanceMode = viewModel::updatePerformanceMode,
+        onUpdateDeadlineResultNotifications = viewModel::updateDeadlineResultNotifications,
         onRememberQuickAddParent = viewModel::rememberQuickAddParent,
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
@@ -89,6 +90,6 @@ private fun BrowserApp(viewModel: TodoListViewModel) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
-    val viewModel = TodoListViewModel(BrowserTodoStore(), BrowserSyncer)
+    val viewModel = TodoListViewModel(BrowserTodoStore(), BrowserSyncer, BrowserReminderScheduler())
     ComposeViewport(viewportContainerId = "root") { BrowserApp(viewModel) }
 }

@@ -18,6 +18,8 @@ import com.todo.model.TaskRarity
 import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import com.todo.repository.TodoStore
+import com.todo.reminders.NoOpReminderScheduler
+import com.todo.reminders.ReminderScheduler
 import com.todo.sync.Syncer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
@@ -82,6 +85,7 @@ data class TaskLocationUi(
     val effectiveScheduledTimeMinutes: Int,
     val effectiveRarity: TaskRarity,
     val effectiveVanished: Boolean,
+    val effectiveReminderOffsetsMinutes: List<Int> = emptyList(),
 )
 
 data class TaskNameUi(val id: String, val parentId: String?, val title: String)
@@ -121,6 +125,7 @@ private data class UiInputs(
 class TodoListViewModel(
     private val repo: TodoStore,
     private val syncEngine: Syncer,
+    private val reminderScheduler: ReminderScheduler = NoOpReminderScheduler,
 ) : ViewModel() {
     private val mode = MutableStateFlow(ScreenMode.MAIN)
     private val profile = MutableStateFlow(RankingProfile())
@@ -257,6 +262,7 @@ class TodoListViewModel(
                     effectiveScheduledTimeMinutes = item.effectiveScheduledTimeMinutes,
                     effectiveRarity = item.effectiveRarity,
                     effectiveVanished = item.effectiveVanished,
+                    effectiveReminderOffsetsMinutes = item.effectiveReminderOffsetsMinutes,
                 )
             }
             .sortedBy { it.path }
@@ -290,6 +296,12 @@ class TodoListViewModel(
 
     init {
         viewModelScope.launch { repo.ensureDayRoot() }
+        viewModelScope.launch { reminderScheduler.requestPermissionsOnLaunch() }
+        viewModelScope.launch {
+            repo.observeItems().collect { items ->
+                reminderScheduler.reconcile(items, Clock.System.now().toEpochMilliseconds())
+            }
+        }
         loadProfile()
         loadSettings()
         viewModelScope.launch { lastQuickAddParentId.value = repo.getLastQuickAddParentId() ?: DAY_ROOT_ID }
@@ -299,6 +311,7 @@ class TodoListViewModel(
                 delay(60_000)
                 clock.value = Clock.System.now().toEpochMilliseconds()
                 refreshOverdueTasks()
+                reminderScheduler.reconcile(repo.getAllItems(), clock.value)
             }
         }
     }
@@ -330,7 +343,7 @@ class TodoListViewModel(
         }
     }
 
-    fun addItem(parentId: String, kind: NodeKind, title: String, icon: String?, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?, explicitVanished: Boolean? = null, explicitScheduledDay: Int? = null) {
+    fun addItem(parentId: String, kind: NodeKind, title: String, icon: String?, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?, explicitVanished: Boolean? = null, explicitScheduledDay: Int? = null, explicitReminderOffsetsMinutes: List<Int>? = null) {
         if (!TaskTree.isValidTitle(title) || icon?.isBlank() == true) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
@@ -363,6 +376,8 @@ class TodoListViewModel(
                     explicitScheduledDay = explicitScheduledDay,
                     effectiveScheduledDay = resolvedDay,
                     nextDueAt = if (kind == NodeKind.TASK) RecurringTaskScheduler.nextDueAt(cadence, resolvedDay, resolvedTime, now) else null,
+                    explicitReminderOffsetsMinutes = explicitReminderOffsetsMinutes,
+                    effectiveReminderOffsetsMinutes = explicitReminderOffsetsMinutes ?: parent.effectiveReminderOffsetsMinutes,
                     explicitRarity = explicitRarity,
                     effectiveRarity = resolvedRarity,
                     explicitVanished = explicitVanished,
@@ -385,7 +400,7 @@ class TodoListViewModel(
         }
     }
 
-    fun updateItem(item: TodoItem, newParentId: String?, title: String, kind: NodeKind, icon: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?, explicitVanished: Boolean? = null, deleteChildren: Boolean = false, explicitScheduledDay: Int? = null) {
+    fun updateItem(item: TodoItem, newParentId: String?, title: String, kind: NodeKind, icon: String, explicitScheduledTimeMinutes: Int?, explicitRarity: TaskRarity?, explicitVanished: Boolean? = null, deleteChildren: Boolean = false, explicitScheduledDay: Int? = null, explicitReminderOffsetsMinutes: List<Int>? = item.explicitReminderOffsetsMinutes) {
         if (!TaskTree.isValidTitle(title) || icon.isBlank()) return
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
@@ -418,6 +433,7 @@ class TodoListViewModel(
                     explicitScheduledDay = if (cadenceChanged) null else if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitScheduledDay ?: item.explicitScheduledDay) else explicitScheduledDay,
                     explicitRarity = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitRarity ?: item.explicitRarity) else explicitRarity,
                     explicitVanished = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) (explicitVanished ?: item.explicitVanished) else explicitVanished,
+                    explicitReminderOffsetsMinutes = if (item.id in ROOT_IDS_IN_EDITOR_ORDER) explicitReminderOffsetsMinutes ?: item.explicitReminderOffsetsMinutes else explicitReminderOffsetsMinutes,
                     // Reparenting can change cadence and every inherited scheduling value.
                     nextDueAt = if (destinationId != item.parentId && item.kind == NodeKind.TASK) null else item.nextDueAt,
                     sortPosition = if (destination?.kind == NodeKind.ROTATING_FOLDER) {
@@ -633,6 +649,15 @@ class TodoListViewModel(
             val updatedSettings = settings.value.copy(performanceMode = enabled, updatedAt = now)
             repo.setSettings(updatedSettings)
             settings.value = updatedSettings
+        }
+    }
+
+    fun updateDeadlineResultNotifications(enabled: Boolean) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        viewModelScope.launch {
+            val updated = settings.value.copy(showDeadlineResultNotifications = enabled, updatedAt = now)
+            repo.setSettings(updated)
+            settings.value = updated
         }
     }
 

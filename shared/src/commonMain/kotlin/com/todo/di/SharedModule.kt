@@ -2,6 +2,8 @@ package com.todo.di
 
 import com.todo.repository.TodoRepository
 import com.todo.repository.TodoStore
+import com.todo.reminders.NoOpReminderScheduler
+import com.todo.reminders.ReminderScheduler
 import com.todo.sync.PhoneSyncCoordinator
 import com.todo.sync.SyncEngine
 import com.todo.sync.WatchActionHandler
@@ -17,7 +19,10 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
 
-fun sharedModule(baseUrl: String) = module {
+fun sharedModule(
+    baseUrl: String,
+    reminderScheduler: ReminderScheduler = NoOpReminderScheduler,
+) = module {
     single {
         HttpClient {
             install(ContentNegotiation) {
@@ -30,8 +35,9 @@ fun sharedModule(baseUrl: String) = module {
     // Phone/desktop: no-op wear pusher by default; override in androidModule
     single<WearDataPusher> { NoOpWearDataPusher }
     single<WatchCommandSender> { NoOpWatchCommandSender }
+    single<ReminderScheduler> { reminderScheduler }
     single { PhoneSyncCoordinator(get<SyncEngine>(), get(), get()) }
     single { WatchDataReceiver(get()) }
     single { WatchActionHandler(get(), get()) }
-    factory { TodoListViewModel(get(), get<PhoneSyncCoordinator>()) }
+    factory { TodoListViewModel(get(), get<PhoneSyncCoordinator>(), get()) }
 }

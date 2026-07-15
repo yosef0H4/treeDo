@@ -67,6 +67,8 @@ data class AppSettings(
     val rankTargetMmr: Int = 12_000,
     /** Disables all non-essential visual work (animated background, particles, connector lines). */
     val performanceMode: Boolean = false,
+    /** Keeps the penalty game-like even when the user does not want a system alert for it. */
+    val showDeadlineResultNotifications: Boolean = true,
     val updatedAt: Long = 0L,
 )
 
@@ -82,6 +84,9 @@ data class TodoItem(
     val explicitScheduledDay: Int? = null,
     val effectiveScheduledDay: Int? = null,
     val nextDueAt: Long?,
+    /** Null inherits; an explicit empty list intentionally disables advance reminders. */
+    val explicitReminderOffsetsMinutes: List<Int>? = null,
+    val effectiveReminderOffsetsMinutes: List<Int> = emptyList(),
     val explicitRarity: TaskRarity?,
     val effectiveRarity: TaskRarity,
     val explicitVanished: Boolean? = null,

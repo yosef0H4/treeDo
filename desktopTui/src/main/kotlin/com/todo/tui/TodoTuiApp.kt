@@ -28,6 +28,7 @@ import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
 import com.todo.model.TaskTree
+import com.todo.model.TaskReminders
 import com.todo.model.TodoItem
 import com.todo.model.WEEK_ROOT_ID
 import com.todo.viewmodel.ScreenMode
@@ -483,6 +484,7 @@ private fun renderEditorForm(editing: InputMode.EditingItem) {
         if (!editing.hasTimeout && !isRoot) Text(" inherited", color = AccentColor)
     }
     Text("  miss deadline: points lost", color = HelpColor)
+    Text("reminders: ${editing.item?.effectiveReminderOffsetsMinutes?.joinToString(" ") { TaskReminders.format(it) } ?: "inherited"}", color = HelpColor)
     Row {
         Text("rarity: ", textStyle = if (editing.selectedField == EditorField.Rarity) TextStyle.Invert else TextStyle.Unspecified)
         TaskRarity.entries.forEachIndexed { index, rarity ->

@@ -146,6 +146,7 @@ import com.todo.model.RankProgress
 import com.todo.model.RankingSystem
 import com.todo.model.RecurringTaskScheduler
 import com.todo.model.TaskRarity
+import com.todo.model.TaskReminders
 import com.todo.model.TaskTree
 import com.todo.model.TodoItem
 import com.todo.ui.theme.RailColors
@@ -195,6 +196,8 @@ private data class EditorDialogState(
     val effectiveMinutes: Int,
     val effectiveRarity: TaskRarity,
     val effectiveVanished: Boolean,
+    val explicitReminderOffsetsMinutes: List<Int>? = item?.explicitReminderOffsetsMinutes,
+    val effectiveReminderOffsetsMinutes: List<Int> = item?.effectiveReminderOffsetsMinutes ?: emptyList(),
     val hasChildren: Boolean = false,
     val rotationChildren: List<com.todo.viewmodel.RotationChildUi> = emptyList(),
     val selectedRotationChildId: String? = null,
@@ -229,13 +232,14 @@ fun TodoScreen(
     onMarkSuccess: (TodoItem) -> Unit,
     onMarkSkip: (TodoItem) -> Unit,
     onToggleExpanded: (String) -> Unit,
-    onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?, Boolean?, Int?) -> Unit,
-    onUpdateItem: (TodoItem, String?, String, NodeKind, String, Int?, TaskRarity?, Boolean?, Boolean, Int?) -> Unit,
+    onAddItem: (String, NodeKind, String, String, Int?, TaskRarity?, Boolean?, Int?, List<Int>?) -> Unit,
+    onUpdateItem: (TodoItem, String?, String, NodeKind, String, Int?, TaskRarity?, Boolean?, Boolean, Int?, List<Int>?) -> Unit,
     onDeleteItem: (String) -> Unit,
     onMoveItem: (String, Int) -> Unit,
     onSetRotationChild: (String, String) -> Unit,
     onUpdateRankTargetMmr: (Int) -> Unit,
     onUpdatePerformanceMode: (Boolean) -> Unit,
+    onUpdateDeadlineResultNotifications: (Boolean) -> Unit = {},
     onRememberQuickAddParent: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -412,13 +416,13 @@ fun TodoScreen(
                     onMarkSkip(item)
                     activeSheet = null
                 },
-                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, explicitVanished, explicitDay, rotationChildId, deleteChildren ->
+                onConfirm = { parentId, item, title, icon, kind, explicitMinutes, explicitRarity, explicitVanished, explicitDay, explicitReminders, rotationChildId, deleteChildren ->
                     if (item == null) {
                         val destination = parentId ?: DAY_ROOT_ID
-                        onAddItem(destination, kind, title, icon, explicitMinutes, explicitRarity, explicitVanished, explicitDay)
+                        onAddItem(destination, kind, title, icon, explicitMinutes, explicitRarity, explicitVanished, explicitDay, explicitReminders)
                         if (sheet.quickAdd) onRememberQuickAddParent(destination)
                     }
-                    else onUpdateItem(item, parentId, title, kind, icon, explicitMinutes, explicitRarity, explicitVanished, deleteChildren, explicitDay)
+                    else onUpdateItem(item, parentId, title, kind, icon, explicitMinutes, explicitRarity, explicitVanished, deleteChildren, explicitDay, explicitReminders)
                     if (item != null && kind == NodeKind.ROTATING_FOLDER && rotationChildId != null) {
                         onSetRotationChild(item.id, rotationChildId)
                     }
@@ -430,7 +434,9 @@ fun TodoScreen(
             is RailSheet.Settings -> RailSettingsSheet(
                 rankTargetMmr = uiState.settings.rankTargetMmr,
                 performanceMode = uiState.settings.performanceMode,
+                showDeadlineResultNotifications = uiState.settings.showDeadlineResultNotifications,
                 onUpdatePerformanceMode = onUpdatePerformanceMode,
+                onUpdateDeadlineResultNotifications = onUpdateDeadlineResultNotifications,
                 onDismiss = { activeSheet = null },
                 onSave = {
                     onUpdateRankTargetMmr(it)
@@ -1549,7 +1555,7 @@ private fun RailEditSheet(
     onDelete: (TodoItem?) -> Unit,
     onMarkSuccess: (TodoItem) -> Unit,
     onMarkSkip: (TodoItem) -> Unit,
-    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?, Boolean?, Int?, String?, Boolean) -> Unit,
+    onConfirm: (String?, TodoItem?, String, String, NodeKind, Int?, TaskRarity?, Boolean?, Int?, List<Int>?, String?, Boolean) -> Unit,
     sans: FontFamily,
     mono: FontFamily,
 ) {
@@ -1566,6 +1572,8 @@ private fun RailEditSheet(
     var explicitDay by remember(state) { mutableStateOf(state.explicitDay) }
     var rarity by remember(state) { mutableStateOf(state.explicitRarity) }
     var vanished by remember(state) { mutableStateOf(state.explicitVanished) }
+    var explicitReminders by remember(state) { mutableStateOf(state.explicitReminderOffsetsMinutes) }
+    var reminderInput by remember(state) { mutableStateOf("") }
     var rotationChildId by remember(state) { mutableStateOf(state.selectedRotationChildId) }
     var confirmDestructiveConversion by remember(state) { mutableStateOf(false) }
     val isRoot = state.item?.isFixedRoot == true
@@ -1573,6 +1581,7 @@ private fun RailEditSheet(
     val inheritedMinutes = inheritedLocation?.effectiveScheduledTimeMinutes ?: state.effectiveMinutes
     val inheritedRarity = inheritedLocation?.effectiveRarity ?: state.effectiveRarity
     val inheritedVanished = inheritedLocation?.effectiveVanished ?: state.effectiveVanished
+    val inheritedReminders = inheritedLocation?.effectiveReminderOffsetsMinutes ?: state.effectiveReminderOffsetsMinutes
     val deadlineIsInherited = when (timeInputMode) {
         TimeInputMode.NATIVE_PICKER -> explicitMinutes == null
         TimeInputMode.MANUAL_AM_PM -> !hasTime
@@ -1595,6 +1604,7 @@ private fun RailEditSheet(
             rarity,
             vanished,
             if (locations.firstOrNull { it.id == parentId }?.path?.startsWith("daily") != false) null else explicitDay,
+            explicitReminders,
             rotationChildId,
             deleteChildren,
         )
@@ -1754,6 +1764,47 @@ private fun RailEditSheet(
             }
             Text("Miss it: points lost", color = RailColors.dim, fontFamily = sans, fontSize = 11.sp)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Reminders", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
+                if (explicitReminders == null && !isRoot) InheritedLabel(sans)
+            }
+            val shownReminders = explicitReminders ?: inheritedReminders
+            if (shownReminders.isEmpty()) {
+                Text("None", color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shownReminders.forEach { offset ->
+                        FilterChip(
+                            selected = true,
+                            onClick = {
+                                val base = explicitReminders ?: inheritedReminders
+                                explicitReminders = base - offset
+                            },
+                            label = { Text(TaskReminders.format(offset)) },
+                            colors = inheritedChipColors(explicitReminders == null && !isRoot),
+                        )
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = reminderInput,
+                    onValueChange = { reminderInput = it },
+                    label = { Text("Add: 10m") },
+                    singleLine = true,
+                    modifier = Modifier.width(140.dp).bringIntoViewOnFocus(),
+                    colors = railFieldColors(),
+                )
+                OutlinedButton(onClick = {
+                    TaskReminders.parse(reminderInput)?.let { offset ->
+                        explicitReminders = TaskReminders.normalize((explicitReminders ?: inheritedReminders) + offset)
+                        reminderInput = ""
+                    }
+                }, enabled = TaskReminders.parse(reminderInput) != null) { Text("Add") }
+                if (!isRoot && explicitReminders != null) {
+                    TextButton(onClick = { explicitReminders = null }) { Text("Inherit", color = RailColors.dim) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Rarity", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
                 if (rarity == null && !isRoot) InheritedLabel(sans)
             }
@@ -1847,7 +1898,7 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, onUpdatePerformanceMode: (Boolean) -> Unit, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
+private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, showDeadlineResultNotifications: Boolean, onUpdatePerformanceMode: (Boolean) -> Unit, onUpdateDeadlineResultNotifications: (Boolean) -> Unit, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
     var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = RailColors.sheet) {
@@ -1861,6 +1912,23 @@ private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, onUp
                 Switch(
                     checked = performanceMode,
                     onCheckedChange = onUpdatePerformanceMode,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = RailColors.bg,
+                        checkedTrackColor = RailColors.green,
+                        uncheckedThumbColor = RailColors.dim,
+                        uncheckedTrackColor = RailColors.field,
+                        uncheckedBorderColor = RailColors.fieldBorder,
+                    ),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Deadline results", color = RailColors.text, fontFamily = sans, fontSize = 14.sp)
+                    Text("Points lost and rank changes", color = RailColors.faint, fontFamily = sans, fontSize = 12.sp)
+                }
+                Switch(
+                    checked = showDeadlineResultNotifications,
+                    onCheckedChange = onUpdateDeadlineResultNotifications,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = RailColors.bg,
                         checkedTrackColor = RailColors.green,
