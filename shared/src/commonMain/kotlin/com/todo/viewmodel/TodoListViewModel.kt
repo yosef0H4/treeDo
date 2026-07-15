@@ -521,10 +521,10 @@ class TodoListViewModel(
 
     private fun advanceItem(item: TodoItem, outcomeType: RankingSystem.OutcomeType) {
         val now = Clock.System.now().toEpochMilliseconds()
-        if (!synchronized(advancingItemIds) { advancingItemIds.add(item.id) }) return
         viewModelScope.launch {
-            try {
-                mutationMutex.withLock {
+            mutationMutex.withLock {
+                if (!advancingItemIds.add(item.id)) return@withLock
+                try {
                     recordingUndo(if (outcomeType == RankingSystem.OutcomeType.SUCCESS) "complete task" else "skip task") {
                         val currentItems = TaskTree.ensureRoots(repo.getAllItems(), now)
                         val current = currentItems.firstOrNull { it.id == item.id } ?: return@recordingUndo
@@ -536,9 +536,9 @@ class TodoListViewModel(
                         profile.value = updatedProfile
                         repo.replaceAll(TaskTree.recompute(TaskTree.resolveLeafOutcome(currentItems, current.id, now), now))
                     }
+                } finally {
+                    advancingItemIds.remove(item.id)
                 }
-            } finally {
-                synchronized(advancingItemIds) { advancingItemIds.remove(item.id) }
             }
         }
     }

@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -9,7 +10,7 @@ plugins {
     alias(libs.plugins.sqldelight)
 }
 
-@OptIn(ExperimentalKotlinGradlePluginApi::class)
+@OptIn(ExperimentalKotlinGradlePluginApi::class, ExperimentalWasmDsl::class)
 kotlin {
     android {
         namespace = "com.todo.shared"
@@ -24,6 +25,10 @@ kotlin {
         compilations.all {
             compileTaskProvider.configure { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
         }
+    }
+    wasmJs {
+        browser()
+        binaries.executable()
     }
 
     sourceSets {
@@ -51,7 +56,6 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
             implementation(libs.turbine)
-            implementation(libs.sqldelight.sqlite.driver)
         }
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
@@ -65,6 +69,11 @@ kotlin {
                 implementation(libs.ktor.client.cio)
                 implementation(libs.sqldelight.sqlite.driver)
                 implementation(libs.kotlinx.coroutines.swing)
+            }
+        }
+        getByName("desktopTest") {
+            dependencies {
+                implementation(libs.sqldelight.sqlite.driver)
             }
         }
     }
