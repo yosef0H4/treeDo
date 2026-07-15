@@ -11,6 +11,7 @@ import android.os.Build
 import com.todo.model.TaskReminders
 import com.todo.model.TodoItem
 import com.todo.repository.TodoStore
+import com.todo.widget.TaskWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -79,6 +80,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 // A late advance reminder is noise once its deadline has passed.
                 if (!deadline && now >= dueAt) return@launch
                 showNotification(context, intent)
+                GlobalContext.get().get<TaskWidgetUpdater>().refresh()
             } finally {
                 pendingResult.finish()
             }

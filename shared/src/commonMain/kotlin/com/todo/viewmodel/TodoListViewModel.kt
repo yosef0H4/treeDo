@@ -21,6 +21,8 @@ import com.todo.repository.TodoStore
 import com.todo.reminders.NoOpReminderScheduler
 import com.todo.reminders.ReminderScheduler
 import com.todo.sync.Syncer
+import com.todo.widget.NoOpTaskWidgetUpdater
+import com.todo.widget.TaskWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +128,7 @@ class TodoListViewModel(
     private val repo: TodoStore,
     private val syncEngine: Syncer,
     private val reminderScheduler: ReminderScheduler = NoOpReminderScheduler,
+    private val taskWidgetUpdater: TaskWidgetUpdater = NoOpTaskWidgetUpdater,
 ) : ViewModel() {
     private val mode = MutableStateFlow(ScreenMode.MAIN)
     private val profile = MutableStateFlow(RankingProfile())
@@ -300,10 +303,14 @@ class TodoListViewModel(
         viewModelScope.launch {
             repo.observeItems().collect { items ->
                 reminderScheduler.reconcile(items, Clock.System.now().toEpochMilliseconds())
+                taskWidgetUpdater.refresh()
             }
         }
         loadProfile()
         loadSettings()
+        viewModelScope.launch {
+            combine(profile, settings) { _, _ -> Unit }.collect { taskWidgetUpdater.refresh() }
+        }
         viewModelScope.launch { lastQuickAddParentId.value = repo.getLastQuickAddParentId() ?: DAY_ROOT_ID }
         refreshOverdueTasks()
         viewModelScope.launch {

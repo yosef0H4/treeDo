@@ -9,6 +9,8 @@ import com.todo.sync.SyncEngine
 import com.todo.sync.WatchActionHandler
 import com.todo.sync.WatchDataReceiver
 import com.todo.viewmodel.TodoListViewModel
+import com.todo.widget.NoOpTaskWidgetUpdater
+import com.todo.widget.TaskWidgetUpdater
 import com.todo.wear.NoOpWatchCommandSender
 import com.todo.wear.NoOpWearDataPusher
 import com.todo.wear.WatchCommandSender
@@ -22,6 +24,7 @@ import org.koin.dsl.module
 fun sharedModule(
     baseUrl: String,
     reminderScheduler: ReminderScheduler = NoOpReminderScheduler,
+    taskWidgetUpdater: TaskWidgetUpdater = NoOpTaskWidgetUpdater,
 ) = module {
     single {
         HttpClient {
@@ -36,8 +39,9 @@ fun sharedModule(
     single<WearDataPusher> { NoOpWearDataPusher }
     single<WatchCommandSender> { NoOpWatchCommandSender }
     single<ReminderScheduler> { reminderScheduler }
+    single<TaskWidgetUpdater> { taskWidgetUpdater }
     single { PhoneSyncCoordinator(get<SyncEngine>(), get(), get()) }
     single { WatchDataReceiver(get()) }
     single { WatchActionHandler(get(), get()) }
-    factory { TodoListViewModel(get(), get<PhoneSyncCoordinator>(), get()) }
+    factory { TodoListViewModel(get(), get<PhoneSyncCoordinator>(), get(), get()) }
 }

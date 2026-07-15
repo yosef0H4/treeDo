@@ -11,6 +11,7 @@ kotlinx-datetime = "0.7.1"
 androidx-lifecycle = "2.10.0"
 androidx-activity = "1.13.0"
 androidx-work = "2.11.1"
+androidx-glance = "1.1.1"
 wear-compose = "1.4.1"
 horologist = "0.7.8"
 turbine = "1.2.1"
@@ -70,6 +71,7 @@ androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 androidx-work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
+androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "androidx-glance" }
 
 # Wear OS
 wear-compose-foundation = { module = "androidx.wear.compose:compose-foundation", version.ref = "wear-compose" }
