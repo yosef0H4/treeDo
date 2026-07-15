@@ -15,6 +15,7 @@ import com.todo.shared.generated.resources.inter_regular
 import com.todo.shared.generated.resources.inter_semibold
 import com.todo.shared.generated.resources.jetbrainsmono_medium
 import com.todo.shared.generated.resources.jetbrainsmono_regular
+import com.todo.shared.generated.resources.noto_color_emoji
 import org.jetbrains.compose.resources.Font
 
 /** Inter — workhorse sans used across the Rail theme. */
@@ -40,4 +41,10 @@ fun railSerifFamily(): FontFamily = FontFamily(
 fun railMonoFamily(): FontFamily = FontFamily(
     Font(Res.font.jetbrainsmono_regular, FontWeight.Normal, FontStyle.Normal),
     Font(Res.font.jetbrainsmono_medium, FontWeight.Medium, FontStyle.Normal),
+)
+
+/** Bundled Noto Color Emoji keeps task icons consistent on every device. */
+@Composable
+fun railEmojiFamily(): FontFamily = FontFamily(
+    Font(Res.font.noto_color_emoji, FontWeight.Normal, FontStyle.Normal),
 )

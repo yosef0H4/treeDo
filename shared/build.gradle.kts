@@ -16,6 +16,9 @@ kotlin {
         namespace = "com.todo.shared"
         compileSdk = 36
         minSdk = 26
+        // Required by AGP 9+ for Compose Multiplatform resources to be copied
+        // into the consuming Android application's assets.
+        experimentalProperties["android.experimental.kmp.enableAndroidResources"] = true
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }

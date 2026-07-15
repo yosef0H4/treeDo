@@ -151,6 +151,7 @@ import com.todo.ui.theme.RailColors
 import com.todo.ui.theme.RailEditorTokens
 import com.todo.ui.theme.RailOceanBackground
 import com.todo.ui.theme.elementScrim
+import com.todo.ui.theme.railEmojiFamily
 import com.todo.ui.theme.railMonoFamily
 import com.todo.ui.theme.railRarityColor
 import com.todo.ui.theme.railSansFamily
@@ -994,7 +995,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                     .background(RailColors.node),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(row.item.icon, color = RailColors.text, fontSize = 21.sp)
+                Text(row.item.icon, color = RailColors.text, fontFamily = railEmojiFamily(), fontSize = 21.sp)
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.Start) {
@@ -1285,7 +1286,7 @@ private fun RailEditorTree(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (row.isCompleted) Icon(Icons.Default.Check, "Completed", tint = RailColors.green, modifier = Modifier.size(tokens.completedNodeIconSize))
-                            else Text(row.item.icon, color = RailColors.text, fontSize = iconFontSize)
+                            else Text(row.item.icon, color = RailColors.text, fontFamily = railEmojiFamily(), fontSize = iconFontSize)
                         }
                     }
                 }
@@ -1486,7 +1487,7 @@ private fun RailLocationAutocomplete(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(location.icon, fontSize = 18.sp)
+                Text(location.icon, fontFamily = railEmojiFamily(), fontSize = 18.sp)
                 Spacer(Modifier.width(10.dp))
                 Text(location.path, color = RailColors.text, fontFamily = mono, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 if (location.id == selectedId) Icon(Icons.Default.Check, "Selected location", tint = RailColors.green)
