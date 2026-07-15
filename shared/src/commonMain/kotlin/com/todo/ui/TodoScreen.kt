@@ -153,6 +153,7 @@ import com.todo.ui.theme.RailEditorTokens
 import com.todo.ui.theme.RailOceanBackground
 import com.todo.ui.theme.elementScrim
 import com.todo.ui.theme.railEmojiFamily
+import com.todo.ui.theme.railDeadlineColor
 import com.todo.ui.theme.railMonoFamily
 import com.todo.ui.theme.railRarityColor
 import com.todo.ui.theme.railSansFamily
@@ -1027,7 +1028,7 @@ private fun RailMainRow(row: MainTaskUi, serif: FontFamily, sans: FontFamily, mo
                 if (row.item.effectiveVanished) {
                     Icon(Tabler.Outline.Ghost, "Vanishes after resolving", tint = RailColors.warning, modifier = Modifier.size(14.dp))
                 }
-                Text(row.countdown, color = RailColors.faint, fontFamily = mono, fontSize = 12.sp)
+                Text(row.countdown, color = railDeadlineColor(row.deadlineUrgency), fontFamily = mono, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.width(16.dp))

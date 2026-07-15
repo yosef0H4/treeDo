@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.benasher44.uuid.uuid4
 import com.todo.model.AppSettings
 import com.todo.model.DAY_ROOT_ID
+import com.todo.model.DeadlineUrgency
 import com.todo.model.ROOT_IDS_IN_EDITOR_ORDER
 import com.todo.model.rootCadence
 import com.todo.model.RootCadence
@@ -40,6 +41,7 @@ data class MainTaskUi(
     val parentTitle: String?,
     val parentIcon: String?,
     val countdown: String,
+    val deadlineUrgency: DeadlineUrgency,
     val basePoints: Int,
     val rarityLabel: String,
     val rarityToken: String,
@@ -179,6 +181,7 @@ class TodoListViewModel(
                     parentTitle = parent?.title,
                     parentIcon = parent?.icon,
                     countdown = RecurringTaskScheduler.formatCountdown(it.nextDueAt ?: now, now),
+                    deadlineUrgency = RecurringTaskScheduler.deadlineUrgency(it.nextDueAt ?: now, now),
                     basePoints = points[it.id] ?: 0,
                     rarityLabel = RankingSystem.rarityLabel(it.effectiveRarity),
                     rarityToken = it.effectiveRarity.name,

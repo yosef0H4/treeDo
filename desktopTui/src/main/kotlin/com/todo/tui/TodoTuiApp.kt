@@ -19,6 +19,7 @@ import com.jakewharton.mosaic.ui.Text
 import com.jakewharton.mosaic.ui.TextStyle
 import com.todo.model.AppHints
 import com.todo.model.DAY_ROOT_ID
+import com.todo.model.DeadlineUrgency
 import com.todo.model.DEFAULT_ICON
 import com.todo.model.DEFAULT_DAILY_DEADLINE_MINUTES
 import com.todo.model.MONTH_ROOT_ID
@@ -314,11 +315,19 @@ fun TodoTuiApp(viewModel: TodoListViewModel) {
                                 color = HelpColor,
                             )
                         }
-                        Text(
-                            "${if (index == selectedIndex) "> " else "  "}${row.item.title}${if (row.item.effectiveVanished) " ☄" else ""}  ${action?.let { if (it.succeeded) "completed" else "skipped" } ?: "${row.countdown}  ${row.basePoints}pts  ${row.rarityLabel}"}",
-                            textStyle = TextStyle.Unspecified,
-                            color = rarityColor(row.rarityToken),
-                        )
+                        Row {
+                            Text(
+                                "${if (index == selectedIndex) "> " else "  "}${row.item.title}${if (row.item.effectiveVanished) " ☄" else ""}  ",
+                                textStyle = TextStyle.Unspecified,
+                                color = rarityColor(row.rarityToken),
+                            )
+                            if (action != null) {
+                                Text(if (action.succeeded) "completed" else "skipped", color = rarityColor(row.rarityToken))
+                            } else {
+                                Text(row.countdown, color = deadlineColor(row.deadlineUrgency))
+                                Text("  ${row.basePoints}pts  ${row.rarityLabel}", color = rarityColor(row.rarityToken))
+                            }
+                        }
                     }
                 } else {
                     Text("Location: ${uiState.editorLocationPath}", color = HelpColor)
@@ -531,4 +540,12 @@ private fun rarityColor(token: String): Color = when (token) {
     "LEGEND" -> Color(0xFF, 0x98, 0x00)
     "MYTHIC" -> Color(0xF4, 0x43, 0x36)
     else -> Color.Unspecified
+}
+
+private fun deadlineColor(urgency: DeadlineUrgency): Color = when (urgency) {
+    DeadlineUrgency.CALM -> HelpColor
+    DeadlineUrgency.READY -> Color(0x6F, 0xBF, 0x8B)
+    DeadlineUrgency.CAUTION -> Color(0xE6, 0xC6, 0x5C)
+    DeadlineUrgency.WARNING -> WarningColor
+    DeadlineUrgency.DANGER -> ErrorColor
 }

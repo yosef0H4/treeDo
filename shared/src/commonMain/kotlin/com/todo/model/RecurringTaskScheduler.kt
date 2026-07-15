@@ -13,7 +13,31 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
 
+enum class DeadlineUrgency {
+    CALM,
+    READY,
+    CAUTION,
+    WARNING,
+    DANGER,
+}
+
 object RecurringTaskScheduler {
+    /**
+     * Communicates deadline pressure without introducing clock-time UI. The thresholds are
+     * intentionally broad enough that a task becomes more visually urgent as its deadline
+     * approaches: green at 24 hours, yellow at 12, orange at 6, and red in the final hour.
+     */
+    fun deadlineUrgency(dueAtMillis: Long, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): DeadlineUrgency {
+        val remainingMillis = dueAtMillis - nowMillis
+        return when {
+            remainingMillis <= 60 * 60 * 1_000L -> DeadlineUrgency.DANGER
+            remainingMillis <= 6 * 60 * 60 * 1_000L -> DeadlineUrgency.WARNING
+            remainingMillis <= 12 * 60 * 60 * 1_000L -> DeadlineUrgency.CAUTION
+            remainingMillis <= 24 * 60 * 60 * 1_000L -> DeadlineUrgency.READY
+            else -> DeadlineUrgency.CALM
+        }
+    }
+
     fun nextDueAt(cadence: RootCadence, scheduledDay: Int?, scheduledTimeMinutes: Int, nowMillis: Long = Clock.System.now().toEpochMilliseconds(), timeZone: TimeZone = TimeZone.currentSystemDefault()): Long {
         val now = Instant.fromEpochMilliseconds(nowMillis)
         val localNow = now.toLocalDateTime(timeZone)

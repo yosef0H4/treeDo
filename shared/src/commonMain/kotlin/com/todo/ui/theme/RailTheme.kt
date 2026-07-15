@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.todo.model.DeadlineUrgency
 import com.todo.model.TaskRarity
 
 /** The single Rail color palette — used by every screen, dialog and sheet in the app. */
@@ -81,6 +82,14 @@ fun railRarityColor(rarity: TaskRarity): Color = when (rarity) {
 /** Same mapping, keyed by rarity name string — matches UiState's `rarityToken` field. */
 fun railRarityColor(rarityToken: String): Color =
     railRarityColor(runCatching { TaskRarity.valueOf(rarityToken) }.getOrDefault(TaskRarity.COMMON))
+
+fun railDeadlineColor(urgency: DeadlineUrgency): Color = when (urgency) {
+    DeadlineUrgency.CALM -> RailColors.faint
+    DeadlineUrgency.READY -> RailColors.green
+    DeadlineUrgency.CAUTION -> Color(0xFFE6C65C)
+    DeadlineUrgency.WARNING -> RailColors.warning
+    DeadlineUrgency.DANGER -> RailColors.danger
+}
 
 /**
  * A soft, edgeless darkening drawn *behind* one element so it stays legible over the animated

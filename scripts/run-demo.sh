@@ -8,7 +8,7 @@ set -eu
 #   6 = ARC       7 = LEDGER       8 = STRIP     9 = CONSTELLATION  10 = PLAQUE
 #   11 = STARFIELD  12 = CONTOUR  13 = GRID  14 = AURORA  15 = TOPOGRAPHY
 #   16 = GALAXY     17 = OCEAN    18 = NEBULA  19 = CIRCUIT  20 = DRIFT
-#   21 = OCEAN (animated)
+#   21 = OCEAN (animated)  22 = RANK-UP CEREMONY (animated)
 #
 # Opens a real 420x920 desktop window. Note: variants 1-5 are static visual
 # demos — hover/click states like the mid-swipe or torn-ticket reveals are
@@ -22,9 +22,9 @@ VARIANT="${1:-}"
 MODE="${2:-main}"
 
 case "$VARIANT" in
-  1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21) ;;
+  1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22) ;;
   *)
-    echo "Usage: $0 <variant 1-21> [main|editor]"
+    echo "Usage: $0 <variant 1-22> [main|editor]"
     echo ""
     echo "  1 = RAIL      2 = MARQUEE      3 = DECK      4 = TICKET      5 = CHAT"
     echo "  6 = ARC       7 = LEDGER       8 = STRIP     9 = CONSTELLATION  10 = PLAQUE"
