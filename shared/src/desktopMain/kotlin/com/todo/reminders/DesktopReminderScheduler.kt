@@ -2,6 +2,8 @@ package com.todo.reminders
 
 import com.todo.model.TaskReminders
 import com.todo.model.TodoItem
+import com.todo.sound.SoundEffects
+import com.todo.sound.SoundId
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.image.BufferedImage
@@ -9,7 +11,7 @@ import java.util.Timer
 import java.util.TimerTask
 
 /** JVM fallback used by both desktop GUI and TUI; native launch agents can invoke this same delivery path. */
-class DesktopReminderScheduler : ReminderScheduler {
+class DesktopReminderScheduler(private val soundEffects: SoundEffects? = null) : ReminderScheduler {
     private val timer = Timer("todo-reminders", true)
     private val tasks = mutableMapOf<String, TimerTask>()
     private val trayIcon: TrayIcon? = runCatching {
@@ -31,6 +33,7 @@ class DesktopReminderScheduler : ReminderScheduler {
                 override fun run() {
                     val text = if (event.kind == ReminderKind.DEADLINE) "Deadline reached — points lost" else "${TaskReminders.format(event.minutesBefore ?: 0)} left"
                     trayIcon?.displayMessage(titles[event.taskId] ?: "Task reminder", text, TrayIcon.MessageType.WARNING)
+                    soundEffects?.play(SoundId.REMINDER)
                     tasks.remove(event.key)
                 }
             }

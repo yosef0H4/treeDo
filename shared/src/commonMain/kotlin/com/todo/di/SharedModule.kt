@@ -4,6 +4,8 @@ import com.todo.repository.TodoRepository
 import com.todo.repository.TodoStore
 import com.todo.reminders.NoOpReminderScheduler
 import com.todo.reminders.ReminderScheduler
+import com.todo.sound.NoOpSoundPlayer
+import com.todo.sound.SoundEffects
 import com.todo.sync.PhoneSyncCoordinator
 import com.todo.sync.SyncEngine
 import com.todo.sync.WatchActionHandler
@@ -25,6 +27,7 @@ fun sharedModule(
     baseUrl: String,
     reminderScheduler: ReminderScheduler = NoOpReminderScheduler,
     taskWidgetUpdater: TaskWidgetUpdater = NoOpTaskWidgetUpdater,
+    soundEffects: SoundEffects = SoundEffects(NoOpSoundPlayer),
 ) = module {
     single {
         HttpClient {
@@ -40,8 +43,9 @@ fun sharedModule(
     single<WatchCommandSender> { NoOpWatchCommandSender }
     single<ReminderScheduler> { reminderScheduler }
     single<TaskWidgetUpdater> { taskWidgetUpdater }
+    single { soundEffects }
     single { PhoneSyncCoordinator(get<SyncEngine>(), get(), get()) }
     single { WatchDataReceiver(get()) }
     single { WatchActionHandler(get(), get()) }
-    factory { TodoListViewModel(get(), get<PhoneSyncCoordinator>(), get(), get()) }
+    factory { TodoListViewModel(get(), get<PhoneSyncCoordinator>(), get(), get(), get()) }
 }

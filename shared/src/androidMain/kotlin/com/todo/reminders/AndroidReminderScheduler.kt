@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import com.todo.model.TaskReminders
 import com.todo.model.TodoItem
@@ -20,7 +22,9 @@ import kotlin.time.Clock
 import org.koin.core.context.GlobalContext
 import java.util.concurrent.ConcurrentHashMap
 
-private const val CHANNEL_ID = "task_reminders"
+// v2: channel sound is immutable after creation, so the custom reminder sound needs a new id.
+private const val CHANNEL_ID = "task_reminders_v2"
+private const val LEGACY_CHANNEL_ID = "task_reminders"
 private const val ACTION_REMINDER = "com.todo.REMINDER"
 
 /** Local alarms survive process death; reconciliation replaces the previous in-memory plan. */
@@ -90,7 +94,15 @@ class ReminderReceiver : BroadcastReceiver() {
     private fun showNotification(context: Context, intent: Intent) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Task reminders", NotificationManager.IMPORTANCE_HIGH))
+            val channel = NotificationChannel(CHANNEL_ID, "Task reminders", NotificationManager.IMPORTANCE_HIGH)
+            // The bundled reminder chime lives in the app module's res/raw; resolve it by name so
+            // this shared code needs no compile-time R reference.
+            channel.setSound(
+                Uri.parse("android.resource://${context.packageName}/raw/reminder"),
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build(),
+            )
+            manager.createNotificationChannel(channel)
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
         }
         val deadline = intent.getBooleanExtra("deadline", false)
         val minutes = intent.getIntExtra("minutes", 0)

@@ -31,6 +31,8 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
         private const val SETTINGS_RANK_TARGET_KEY = "settings_rank_target_mmr"
         private const val SETTINGS_PERFORMANCE_MODE_KEY = "settings_performance_mode"
         private const val SETTINGS_DEADLINE_RESULTS_KEY = "settings_deadline_result_notifications"
+        private const val SETTINGS_SOUND_ENABLED_KEY = "settings_sound_enabled"
+        private const val SETTINGS_SOUND_VOLUME_KEY = "settings_sound_volume"
         private const val SETTINGS_UPDATED_AT_KEY = "settings_updated_at"
         private const val LAST_QUICK_ADD_PARENT_KEY = "last_quick_add_parent"
     }
@@ -140,14 +142,18 @@ class TodoRepository(private val db: TodoDatabase) : TodoStore {
             ?: DEFAULT_RANK_TARGET_MMR
         val performanceMode = db.todoQueries.getSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY).executeAsOneOrNull()?.toBooleanStrictOrNull() ?: false
         val showDeadlineResults = db.todoQueries.getSyncMeta(SETTINGS_DEADLINE_RESULTS_KEY).executeAsOneOrNull()?.toBooleanStrictOrNull() ?: true
+        val soundEnabled = db.todoQueries.getSyncMeta(SETTINGS_SOUND_ENABLED_KEY).executeAsOneOrNull()?.toBooleanStrictOrNull() ?: true
+        val soundVolume = db.todoQueries.getSyncMeta(SETTINGS_SOUND_VOLUME_KEY).executeAsOneOrNull()?.toFloatOrNull() ?: com.todo.sound.SoundEffects.DEFAULT_VOLUME
         val updatedAt = db.todoQueries.getSyncMeta(SETTINGS_UPDATED_AT_KEY).executeAsOneOrNull()?.toLongOrNull() ?: 0L
-        AppSettings(rankTargetMmr = rankTarget, performanceMode = performanceMode, showDeadlineResultNotifications = showDeadlineResults, updatedAt = updatedAt)
+        AppSettings(rankTargetMmr = rankTarget, performanceMode = performanceMode, showDeadlineResultNotifications = showDeadlineResults, soundEnabled = soundEnabled, soundVolume = soundVolume, updatedAt = updatedAt)
     }
 
     override suspend fun setSettings(settings: AppSettings): Unit = withContext(Dispatchers.Default) {
         db.todoQueries.upsertSyncMeta(SETTINGS_RANK_TARGET_KEY, settings.rankTargetMmr.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_PERFORMANCE_MODE_KEY, settings.performanceMode.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_DEADLINE_RESULTS_KEY, settings.showDeadlineResultNotifications.toString())
+        db.todoQueries.upsertSyncMeta(SETTINGS_SOUND_ENABLED_KEY, settings.soundEnabled.toString())
+        db.todoQueries.upsertSyncMeta(SETTINGS_SOUND_VOLUME_KEY, settings.soundVolume.toString())
         db.todoQueries.upsertSyncMeta(SETTINGS_UPDATED_AT_KEY, settings.updatedAt.toString())
     }
 

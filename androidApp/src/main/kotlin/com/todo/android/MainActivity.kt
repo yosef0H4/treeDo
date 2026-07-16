@@ -14,8 +14,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.todo.sound.LocalSoundEffects
+import com.todo.sound.SoundEffects
 import com.todo.ui.TimeInputMode
+import org.koin.compose.koinInject
 import com.todo.ui.TodoPlatformUiConfig
 import com.todo.ui.TodoScreen
 import com.todo.viewmodel.ScreenMode
@@ -43,6 +47,7 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
         viewModel.backFocusedEditorRoot()
     }
 
+    CompositionLocalProvider(LocalSoundEffects provides koinInject<SoundEffects>()) {
     TodoScreen(
         uiState = uiState,
         config = TodoPlatformUiConfig(
@@ -66,10 +71,13 @@ private fun TodoAndroidHost(viewModel: TodoListViewModel = koinViewModel()) {
         onUpdateRankTargetMmr = viewModel::updateRankTargetMmr,
         onUpdatePerformanceMode = viewModel::updatePerformanceMode,
         onUpdateDeadlineResultNotifications = viewModel::updateDeadlineResultNotifications,
+        onUpdateSoundEnabled = viewModel::updateSoundEnabled,
+        onUpdateSoundVolume = viewModel::updateSoundVolume,
         onRememberQuickAddParent = viewModel::rememberQuickAddParent,
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
         onSetFocusedEditorRoot = viewModel::setFocusedEditorRoot,
         onNavigateEditorPath = viewModel::navigateEditorPath,
     )
+    }
 }

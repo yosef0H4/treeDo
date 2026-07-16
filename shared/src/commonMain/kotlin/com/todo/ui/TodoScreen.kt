@@ -70,6 +70,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -149,6 +151,9 @@ import com.todo.model.TaskRarity
 import com.todo.model.TaskReminders
 import com.todo.model.TaskTree
 import com.todo.model.TodoItem
+import com.todo.sound.LocalSoundEffects
+import com.todo.sound.SoundEffects
+import com.todo.sound.SoundId
 import com.todo.ui.theme.RailColors
 import com.todo.ui.theme.RailEditorTokens
 import com.todo.ui.theme.RailOceanBackground
@@ -240,6 +245,8 @@ fun TodoScreen(
     onUpdateRankTargetMmr: (Int) -> Unit,
     onUpdatePerformanceMode: (Boolean) -> Unit,
     onUpdateDeadlineResultNotifications: (Boolean) -> Unit = {},
+    onUpdateSoundEnabled: (Boolean) -> Unit = {},
+    onUpdateSoundVolume: (Float) -> Unit = {},
     onRememberQuickAddParent: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -254,6 +261,7 @@ fun TodoScreen(
     val mono = railMonoFamily()
     val perfMode = uiState.settings.performanceMode
     val effects = remember { RailEffects() }
+    val sfx = LocalSoundEffects.current
 
     val currentRank = uiState.rankProgress.rank
     val rankAccent = rankAccent(currentRank)
@@ -409,10 +417,12 @@ fun TodoScreen(
                     activeSheet = null
                 },
                 onMarkSuccess = { item ->
+                    sfx.play(SoundId.COMPLETE_POP)
                     onMarkSuccess(item)
                     activeSheet = null
                 },
                 onMarkSkip = { item ->
+                    sfx.play(SoundId.SKIP, gain = 0.8f)
                     onMarkSkip(item)
                     activeSheet = null
                 },
@@ -435,8 +445,12 @@ fun TodoScreen(
                 rankTargetMmr = uiState.settings.rankTargetMmr,
                 performanceMode = uiState.settings.performanceMode,
                 showDeadlineResultNotifications = uiState.settings.showDeadlineResultNotifications,
+                soundEnabled = uiState.settings.soundEnabled,
+                soundVolume = uiState.settings.soundVolume,
                 onUpdatePerformanceMode = onUpdatePerformanceMode,
                 onUpdateDeadlineResultNotifications = onUpdateDeadlineResultNotifications,
+                onUpdateSoundEnabled = onUpdateSoundEnabled,
+                onUpdateSoundVolume = onUpdateSoundVolume,
                 onDismiss = { activeSheet = null },
                 onSave = {
                     onUpdateRankTargetMmr(it)
@@ -582,6 +596,7 @@ private fun RailMainSwipeRow(
     var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val density = LocalDensity.current.density
     val rarityColor = railRarityColor(row.rarityToken)
+    val sfx = LocalSoundEffects.current
     val dismissState = rememberSwipeToDismissBoxState()
     // Keyed on the settled anchor only. pendingOutcome must NOT be a key: it is written below,
     // and keying on it restarts this effect mid-delay, cancelling the commit it was about to make.
@@ -594,6 +609,7 @@ private fun RailMainSwipeRow(
         pendingOutcome = value
         when (value) {
             SwipeToDismissBoxValue.StartToEnd -> {
+                sfx.play(SoundId.COMPLETE_POP)
                 if (effects != null && completionOrigin != null) {
                     effects.launchCompletion(completionOrigin, rarityColor, density, completionParticleCount(row.basePoints))
                     delay(COMPLETION_COMMIT_DELAY_MILLIS)
@@ -601,6 +617,7 @@ private fun RailMainSwipeRow(
                 onMarkSuccess(row.item)
             }
             SwipeToDismissBoxValue.EndToStart -> {
+                sfx.play(SoundId.SKIP, gain = 0.8f)
                 delay(1_000)
                 onMarkSkip(row.item)
             }
@@ -873,8 +890,17 @@ private fun RailRankModule(rankProgress: RankProgress, serif: FontFamily, mono: 
     val sweep = if (effects == null) targetProgress else animatedSweep
     val pulse = remember { Animatable(1f) }
     if (effects != null) {
+        val sfx = LocalSoundEffects.current
+        // Multiple same-frame arrivals collapse into one tick; the 60ms floor keeps a dense
+        // burst from turning into noise. Pitch climbs with the flight's progress, XP-orb style.
+        var lastTickAt by remember { mutableStateOf(kotlin.time.TimeSource.Monotonic.markNow()) }
         LaunchedEffect(effects.completion.arrivalTick) {
             if (effects.completion.arrivalTick > 0) {
+                if (lastTickAt.elapsedNow().inWholeMilliseconds >= 60) {
+                    lastTickAt = kotlin.time.TimeSource.Monotonic.markNow()
+                    val pitch = 0.9f + 0.5f * effects.completion.arrivedFraction + kotlin.random.Random.nextFloat() * 0.1f
+                    sfx.play(SoundId.SPARK_TICK, gain = 0.5f, pitch = pitch)
+                }
                 pulse.animateTo(1.012f, tween(90, easing = FastOutSlowInEasing))
                 pulse.animateTo(1f, spring(stiffness = Spring.StiffnessLow))
             }
@@ -954,6 +980,7 @@ private fun RailMainList(
         }
     }
     val stack = mainItems.asReversed().filterNot { it.item.id in dismissedDueAts }
+    val sfx = LocalSoundEffects.current
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
         // A reschedule changes the task's display version even though its stable ID
         // remains the same. Including that version recreates SwipeToDismissBox in its
@@ -965,6 +992,11 @@ private fun RailMainList(
                 val value = dismissState.currentValue
                 if (value == SwipeToDismissBoxValue.Settled || pendingOutcome != null) return@LaunchedEffect
                 pendingOutcome = value
+                when (value) {
+                    SwipeToDismissBoxValue.StartToEnd -> sfx.play(SoundId.COMPLETE_POP)
+                    SwipeToDismissBoxValue.EndToStart -> sfx.play(SoundId.SKIP, gain = 0.8f)
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
                 delay(1_000)
                 dismissedDueAts = dismissedDueAts + (row.item.id to row.item.nextDueAt)
                 when (value) {
@@ -1898,8 +1930,11 @@ private fun RailTimeField(label: String, value: Int, min: Int, max: Int, onValue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, showDeadlineResultNotifications: Boolean, onUpdatePerformanceMode: (Boolean) -> Unit, onUpdateDeadlineResultNotifications: (Boolean) -> Unit, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
+private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, showDeadlineResultNotifications: Boolean, soundEnabled: Boolean, soundVolume: Float, onUpdatePerformanceMode: (Boolean) -> Unit, onUpdateDeadlineResultNotifications: (Boolean) -> Unit, onUpdateSoundEnabled: (Boolean) -> Unit, onUpdateSoundVolume: (Float) -> Unit, onDismiss: () -> Unit, onSave: (Int) -> Unit, onOpenHints: () -> Unit, sans: FontFamily) {
     var value by remember(rankTargetMmr) { mutableStateOf(rankTargetMmr.toString()) }
+    // Local while dragging; persisted only on release so the slider doesn't write per-frame.
+    var volume by remember(soundVolume) { mutableStateOf(soundVolume) }
+    val sfx = LocalSoundEffects.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = RailColors.sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1938,6 +1973,43 @@ private fun RailSettingsSheet(rankTargetMmr: Int, performanceMode: Boolean, show
                     ),
                 )
             }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("Sound effects", color = RailColors.text, fontFamily = sans, fontSize = 14.sp)
+                    Text("Completions, rank-ups and reminders", color = RailColors.faint, fontFamily = sans, fontSize = 12.sp)
+                }
+                Switch(
+                    checked = soundEnabled,
+                    onCheckedChange = onUpdateSoundEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = RailColors.bg,
+                        checkedTrackColor = RailColors.green,
+                        uncheckedThumbColor = RailColors.dim,
+                        uncheckedTrackColor = RailColors.field,
+                        uncheckedBorderColor = RailColors.fieldBorder,
+                    ),
+                )
+            }
+            Slider(
+                value = volume,
+                onValueChange = { volume = it },
+                onValueChangeFinished = {
+                    onUpdateSoundVolume(volume)
+                    // Mirror immediately so the preview plays at the new level; the ViewModel's
+                    // settings collector re-applies the same value once the write lands.
+                    sfx.volume = volume
+                    sfx.play(SoundId.COMPLETE_POP)
+                },
+                enabled = soundEnabled,
+                colors = SliderDefaults.colors(
+                    thumbColor = RailColors.green,
+                    activeTrackColor = RailColors.green,
+                    inactiveTrackColor = RailColors.field,
+                    disabledThumbColor = RailColors.dim,
+                    disabledActiveTrackColor = RailColors.field,
+                    disabledInactiveTrackColor = RailColors.field,
+                ),
+            )
             Text("Rank target MMR", color = RailColors.dim, fontFamily = sans, fontSize = 13.sp)
             OutlinedTextField(value = value, onValueChange = { value = it.filter(Char::isDigit) }, label = { Text("Target") }, singleLine = true, colors = railFieldColors())
             OutlinedButton(onClick = onOpenHints, modifier = Modifier.fillMaxWidth()) { Text("Hints", color = RailColors.text) }

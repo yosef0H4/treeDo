@@ -1,5 +1,6 @@
 package com.todo.desktop
 
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -11,6 +12,8 @@ import com.todo.desktop.demos.DemoRoot
 import com.todo.di.desktopModule
 import com.todo.di.sharedModule
 import com.todo.reminders.DesktopReminderScheduler
+import com.todo.sound.DesktopSoundPlayer
+import com.todo.sound.SoundEffects
 import com.todo.viewmodel.ScreenMode
 import com.todo.viewmodel.TodoListViewModel
 import org.koin.compose.KoinApplication
@@ -42,11 +45,13 @@ fun main() = application {
             val demoMode = if (startMode == "editor") DemoMode.EDITOR else DemoMode.MAIN
             DemoRoot(demoVariant, demoMode)
         } else {
+            val soundEffects = remember { SoundEffects(DesktopSoundPlayer()) }
             KoinApplication(configuration = koinConfiguration {
                 modules(
                     sharedModule(
                         baseUrl = "http://localhost:8080",
-                        reminderScheduler = DesktopReminderScheduler(),
+                        reminderScheduler = DesktopReminderScheduler(soundEffects),
+                        soundEffects = soundEffects,
                     ),
                     desktopModule(),
                 )

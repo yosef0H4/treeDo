@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.todo.model.Rank
+import com.todo.sound.LocalSoundEffects
+import com.todo.sound.SoundId
 import com.todo.ui.theme.RailColors
 import com.todo.ui.theme.railSerifFamily
 import kotlin.math.PI
@@ -80,12 +82,15 @@ internal fun RankUpCeremony(
 
     val field = remember { CeremonyBurst() }
     var frame by remember { mutableIntStateOf(0) }
+    val sfx = LocalSoundEffects.current
+    val fanfare = if (t >= 0.5f) SoundId.RANK_UP_HIGH else SoundId.RANK_UP_LOW
 
     if (animated) {
         LaunchedEffect(Unit) {
             // 1 — a beat of anticipation as the room darkens.
             dim.animateTo(0.55f, tween(320))
             // 2 — impact: flash, burst, and the name stamps in.
+            sfx.play(fanfare, gain = 0.7f + 0.3f * t)
             field.fire(count = 26 + (t * t * 150).toInt(), speed = 1f + t)
             flash.snapTo(0.12f + t * 0.20f)
             if (t >= 0.45f) {
@@ -117,6 +122,7 @@ internal fun RankUpCeremony(
     } else {
         // Performance mode: fade in, hold, fade out. No particles, no per-frame work.
         LaunchedEffect(Unit) {
+            sfx.play(fanfare, gain = 0.7f + 0.3f * t)
             stamp.animateTo(1f, tween(280))
             delay(1400)
             fade.animateTo(0f, tween(400))

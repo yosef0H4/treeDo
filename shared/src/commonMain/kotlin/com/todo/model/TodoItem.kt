@@ -69,6 +69,8 @@ data class AppSettings(
     val performanceMode: Boolean = false,
     /** Keeps the penalty game-like even when the user does not want a system alert for it. */
     val showDeadlineResultNotifications: Boolean = true,
+    val soundEnabled: Boolean = true,
+    val soundVolume: Float = com.todo.sound.SoundEffects.DEFAULT_VOLUME,
     val updatedAt: Long = 0L,
 )
 

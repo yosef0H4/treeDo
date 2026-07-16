@@ -20,6 +20,9 @@ import com.todo.model.TodoItem
 import com.todo.repository.TodoStore
 import com.todo.reminders.NoOpReminderScheduler
 import com.todo.reminders.ReminderScheduler
+import com.todo.sound.NoOpSoundPlayer
+import com.todo.sound.SoundEffects
+import com.todo.sound.SoundId
 import com.todo.sync.Syncer
 import com.todo.widget.NoOpTaskWidgetUpdater
 import com.todo.widget.TaskWidgetUpdater
@@ -129,6 +132,7 @@ class TodoListViewModel(
     private val syncEngine: Syncer,
     private val reminderScheduler: ReminderScheduler = NoOpReminderScheduler,
     private val taskWidgetUpdater: TaskWidgetUpdater = NoOpTaskWidgetUpdater,
+    private val soundEffects: SoundEffects = SoundEffects(NoOpSoundPlayer),
 ) : ViewModel() {
     private val mode = MutableStateFlow(ScreenMode.MAIN)
     private val profile = MutableStateFlow(RankingProfile())
@@ -310,6 +314,12 @@ class TodoListViewModel(
         loadSettings()
         viewModelScope.launch {
             combine(profile, settings) { _, _ -> Unit }.collect { taskWidgetUpdater.refresh() }
+        }
+        viewModelScope.launch {
+            settings.collect {
+                soundEffects.enabled = it.soundEnabled
+                soundEffects.volume = it.soundVolume
+            }
         }
         viewModelScope.launch { lastQuickAddParentId.value = repo.getLastQuickAddParentId() ?: DAY_ROOT_ID }
         refreshOverdueTasks()
@@ -621,6 +631,7 @@ class TodoListViewModel(
                 if (penalized) {
                     repo.setProfile(currentProfile)
                     profile.value = currentProfile
+                    soundEffects.play(SoundId.FAIL)
                 }
                 repo.replaceAll(TaskTree.recompute(mutationItems, now))
             }
@@ -663,6 +674,25 @@ class TodoListViewModel(
         val now = Clock.System.now().toEpochMilliseconds()
         viewModelScope.launch {
             val updated = settings.value.copy(showDeadlineResultNotifications = enabled, updatedAt = now)
+            repo.setSettings(updated)
+            settings.value = updated
+        }
+    }
+
+    fun updateSoundEnabled(enabled: Boolean) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        viewModelScope.launch {
+            val updated = settings.value.copy(soundEnabled = enabled, updatedAt = now)
+            repo.setSettings(updated)
+            settings.value = updated
+        }
+    }
+
+    fun updateSoundVolume(volume: Float) {
+        val sanitized = volume.coerceIn(0f, 1f)
+        val now = Clock.System.now().toEpochMilliseconds()
+        viewModelScope.launch {
+            val updated = settings.value.copy(soundVolume = sanitized, updatedAt = now)
             repo.setSettings(updated)
             settings.value = updated
         }

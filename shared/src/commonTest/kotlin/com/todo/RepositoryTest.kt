@@ -34,6 +34,15 @@ class RepositoryTest {
     }
 
     @Test
+    fun roundTripsSoundSettings() = runTest {
+        val repo = repo()
+        assertEquals(true, repo.getSettings().soundEnabled)
+        repo.setSettings(AppSettings(soundEnabled = false, soundVolume = 0.25f, updatedAt = 7))
+        assertEquals(false, repo.getSettings().soundEnabled)
+        assertEquals(0.25f, repo.getSettings().soundVolume)
+    }
+
+    @Test
     fun roundTripsRotatingFolderState() = runTest {
         val repo = repo()
         val rotating = testTask(id = "rotation", title = "Workout", time = 300, dueAt = 2_000)
