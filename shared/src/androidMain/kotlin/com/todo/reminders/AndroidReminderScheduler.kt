@@ -108,12 +108,21 @@ class ReminderReceiver : BroadcastReceiver() {
         val minutes = intent.getIntExtra("minutes", 0)
         val title = intent.getStringExtra("title").orEmpty()
         val text = if (deadline) "Deadline reached — points lost" else "${TaskReminders.format(minutes)} left"
-        val notification = android.app.Notification.Builder(context, CHANNEL_ID)
+        val openApp = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launchIntent ->
+            PendingIntent.getActivity(
+                context,
+                0,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+        val notificationBuilder = android.app.Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title.ifBlank { "Task reminder" })
             .setContentText(text)
             .setAutoCancel(true)
-            .build()
+        openApp?.let(notificationBuilder::setContentIntent)
+        val notification = notificationBuilder.build()
         manager.notify(intent.getStringExtra("key").orEmpty().hashCode(), notification)
     }
 }
