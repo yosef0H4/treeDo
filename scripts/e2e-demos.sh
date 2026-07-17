@@ -29,7 +29,7 @@ capture() {
   variant="$2"
   start_mode="$3"
 
-  xdotool search --name '^Todo$' windowkill %@ >/dev/null 2>&1 || true
+  xdotool search --name '^treeDo$' windowkill %@ >/dev/null 2>&1 || true
 
   setsid sh -c "
     cd '$ROOT_DIR'
@@ -42,13 +42,13 @@ capture() {
 
   WINDOW_ID=""
   for _ in $(seq 1 120); do
-    WINDOW_ID="$(xdotool search --name '^Todo$' 2>/dev/null | head -n 1 || true)"
+    WINDOW_ID="$(xdotool search --name '^treeDo$' 2>/dev/null | head -n 1 || true)"
     [ -n "$WINDOW_ID" ] && break
     sleep 1
   done
 
   if [ -z "$WINDOW_ID" ]; then
-    echo "Todo window did not appear for variant $variant ($start_mode)"
+    echo "treeDo window did not appear for variant $variant ($start_mode)"
     exit 1
   fi
 

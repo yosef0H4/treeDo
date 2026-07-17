@@ -76,7 +76,7 @@ capture_screen() {
   done
 
   if [ -z "$WINDOW_ID" ]; then
-    echo "Todo window did not appear"
+    echo "treeDo window did not appear"
     exit 1
   fi
 
@@ -86,7 +86,7 @@ capture_screen() {
     [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$WINDOW_ID" ] && break
     sleep 0.1
   done
-  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "Todo window did not receive focus"; exit 1; }
+  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "treeDo window did not receive focus"; exit 1; }
   xdotool windowsize "$WINDOW_ID" 1000 1100 >/dev/null 2>&1 || true
   xdotool windowmove "$WINDOW_ID" 0 0 >/dev/null 2>&1 || true
   sleep 2
@@ -140,7 +140,7 @@ capture_swipe_result() {
     [ -n "$WINDOW_ID" ] && break
     sleep 1
   done
-  [ -n "$WINDOW_ID" ] || { echo "Todo window did not appear for swipe test"; exit 1; }
+  [ -n "$WINDOW_ID" ] || { echo "treeDo window did not appear for swipe test"; exit 1; }
 
   for _ in $(seq 1 20); do
     xdotool windowraise "$WINDOW_ID" >/dev/null 2>&1 || true
@@ -148,7 +148,7 @@ capture_swipe_result() {
     [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$WINDOW_ID" ] && break
     sleep 0.1
   done
-  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "Todo window did not receive focus for swipe test"; exit 1; }
+  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "treeDo window did not receive focus for swipe test"; exit 1; }
   xdotool windowsize "$WINDOW_ID" 1000 1100 >/dev/null 2>&1 || true
   xdotool windowmove "$WINDOW_ID" 0 0 >/dev/null 2>&1 || true
   sleep 2
@@ -171,7 +171,7 @@ capture_swipe_result() {
   swipe_start_x=$((rendered_width / 2 - 45))
   swipe_end_x=$((rendered_width - 35))
 
-  # Coordinates are relative to Todo's own window, not the desktop. The drag may pass
+  # Coordinates are relative to treeDo's own window, not the desktop. The drag may pass
   # over the view switcher, which is fine — the row owns the pointer once dragging.
   xdotool mousemove --window "$WINDOW_ID" "$swipe_start_x" "$swipe_y"
   xdotool mousedown 1
@@ -219,7 +219,7 @@ capture_editor_world_navigation() {
     [ -n "$WINDOW_ID" ] && break
     sleep 1
   done
-  [ -n "$WINDOW_ID" ] || { echo "Todo window did not appear for folder-world test"; exit 1; }
+  [ -n "$WINDOW_ID" ] || { echo "treeDo window did not appear for folder-world test"; exit 1; }
 
   for _ in $(seq 1 20); do
     xdotool windowraise "$WINDOW_ID" >/dev/null 2>&1 || true
@@ -227,7 +227,7 @@ capture_editor_world_navigation() {
     [ "$(xdotool getwindowfocus 2>/dev/null || true)" = "$WINDOW_ID" ] && break
     sleep 0.1
   done
-  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "Todo window did not receive focus for folder-world test"; exit 1; }
+  [ "$(xdotool getwindowfocus)" = "$WINDOW_ID" ] || { echo "treeDo window did not receive focus for folder-world test"; exit 1; }
   xdotool windowsize "$WINDOW_ID" 1000 1100 >/dev/null 2>&1 || true
   xdotool windowmove "$WINDOW_ID" 0 0 >/dev/null 2>&1 || true
   sleep 2

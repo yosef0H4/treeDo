@@ -1,323 +1,311 @@
-# KMP Todo
+# treeDo
 
-A cross-platform recurring task app built with **Kotlin Multiplatform** and **Compose Multiplatform**. It runs on Android, Wear OS, a desktop GUI, and a desktop TUI. Tasks use absolute daily deadlines, reset to the next day after success or failure, and feed a rank/MMR system with configurable difficulty.
+treeDo is a deadline-driven routine and task app designed for people with ADHD.
 
----
+Most to-do apps give you a long list and quietly leave overdue work there. treeDo takes a different approach: it shows only a few actionable tasks, turns deadlines into visible countdowns, and gives success, skipping, and missing a deadline real consequences through a ranked scoring system.
 
-## Architecture
+> treeDo is under active development. It is not currently distributed through an app store; developers can build it from this repository.
 
-```
-todo/
-├── shared/        ← KMP: models, SQLDelight DB, repository, sync engine, wear interfaces
-├── server/        ← Ktor backend + H2/Postgres, REST sync endpoints
-├── androidApp/    ← Compose phone UI + Wearable Data Layer push implementation
-├── wearApp/       ← Compose-for-Wear-OS UI + WearableListenerService
-├── desktopTui/    ← Mosaic terminal UI (Linux/Windows/macOS) — primary desktop client
-└── desktopApp/    ← Compose Desktop GUI — kept for debugging / non-terminal users
-```
+## Who treeDo is for
 
-### Sync topology
+treeDo is aimed at people who:
 
-```
-Desktop  ──── Ktor REST ────┐
-Android  ──── Ktor REST ────┤  server (Ktor + Postgres/H2)
-              │              └──────────────────────────────
-     Wearable Data Layer
-              │
-           Wear OS
-```
+- understand “2h left” more easily than “due at 5:00 PM”
+- freeze when a task list becomes too large or vague
+- need real urgency rather than gentle reminders
+- enjoy the motivation of ranked games, progress bars, points, and visible stakes
+- want to break large routines into small steps without inflating their score
+- repeat daily, weekly, or monthly routines
 
-- **Phone ↔ Server** — offline-first pull/push over Ktor. Last-write-wins (LWW) conflict resolution using `updatedAt` timestamp. Soft-deletes via tombstone flag.
-- **Desktop ↔ Server** — same sync engine, different SQLite driver.
-- **Phone ↔ Watch** — Google Wearable Data Layer API (Bluetooth, no internet required on watch).
-  - Phone pushes the full item list to the watch via `DataClient` after every sync or local change.
-  - Watch sends toggle commands back to the phone via `MessageClient`.
-  - Watch does **not** talk to the server directly — the phone is the bridge.
+It is intentionally opinionated. The main screen does not try to show everything at once, missed work is not silently ignored, and importance is chosen by the user rather than guessed from the task’s name.
 
-### Key design choices
+## How it feels to use
 
-| Concern | Choice | Why |
-|---|---|---|
-| Shared UI | Compose Multiplatform | Single Kotlin UI across all targets |
-| Local DB | SQLDelight | Type-safe SQL, works on Android + JVM |
-| Networking | Ktor client | KMP-native, pluggable engine per platform |
-| DI | Koin | Lightweight, works in KMP commonMain |
-| Sync conflicts | Last-write-wins on `updatedAt` | Simple, correct for a single-user app |
-| Watch ↔ Phone | Wearable Data Layer | Native Android, no extra server needed |
-| Testing | Pure JVM unit tests + fake interfaces | No emulator or device needed |
+1. Build your routines as a tree of folders and small actionable tasks.
+2. Give each branch a deadline and a rarity based on how much it matters to you.
+3. treeDo surfaces only the four closest actionable deadlines.
+4. Complete, honestly skip, or miss each task.
+5. Your result changes your MMR and rank, then the task moves to its next daily, weekly, or monthly occurrence.
 
----
+The result is a small “what should I do now?” screen backed by a much richer routine structure.
 
-## Modules
+## What makes it different
 
-### `shared`
-
-Contains the cross-platform task model, recurring scheduling, ranking/MMR rules, SQLDelight persistence, sync, and the shared `TodoListViewModel`.
-
-Platform-specific source sets in `shared`:
-
-| Source set | Content |
+| Typical task or routine app | treeDo |
 |---|---|
-| `androidMain` | `AndroidSqliteDriver` wiring via Koin |
-| `desktopMain` | `JdbcSqliteDriver` wiring via Koin |
+| Shows a large flat list | Shows only the four nearest actionable tasks |
+| Displays a clock time | Displays a relative countdown such as `2h 18m left` |
+| Leaves overdue work sitting silently | Resolves a missed deadline as a scored failure |
+| Treats skipping as free or identical to failure | Honest skips cost half as much as timing out |
+| Uses priority as a label | Uses rarity to divide a fixed point pool |
+| Rewards creating many tiny tasks | Keeps the total pool fixed, so splitting work cannot create extra points |
+| Keeps routines flat | Supports nested trees, inherited settings, task folders, and rotations |
+| Uses streaks as the main motivation | Uses MMR, ranks, risk, reward, sound, and visual feedback |
 
-### `server`
+## The task tree
 
-Ktor (Netty) + Exposed + H2 (dev) / Postgres (prod). It syncs tasks, ranking profile, and app settings.
+The editor is organized around three permanent roots:
 
-| Endpoint | Description |
+```text
+Monthly
+Weekly
+Daily
+```
+
+Each root can contain a tree of folders and tasks. Children can inherit their parent’s deadline, rarity, reminder schedule, and vanished behavior, so a whole routine can be configured from one place.
+
+For example:
+
+```text
+Daily
+└── Morning routine · Epic · 10h left
+    ├── Brush teeth
+    ├── Take medication
+    └── Pack bag
+```
+
+The “Morning routine” branch organizes the work, but only its leaf tasks are actionable and scored. On the main screen, treeDo reveals the next useful step instead of asking you to hold the whole routine in your head.
+
+### Four building blocks
+
+- **Task** — an actionable leaf. This is what can be completed, skipped, timed out, surfaced on the main screen, and scored.
+- **Task Folder** — a larger piece of work broken into steps. Its point value is divided among its descendant tasks instead of multiplied by them.
+- **Folder** — an organizational container for grouping independent branches without receiving points itself.
+- **Rotating Folder** — exposes one user-ordered child slot at a time, then advances after the active work resolves. This works well for alternating workouts, cleaning zones, study topics, or meal plans.
+
+You can enter a folder to focus on one part of the tree, expand and collapse branches, reorder rotation slots, move tasks, and use undo or redo while editing.
+
+## Daily, weekly, and monthly routines
+
+treeDo supports three recurrence rhythms:
+
+- **Daily** tasks return on their next daily deadline.
+- **Weekly** tasks can target a weekday.
+- **Monthly** tasks can target a day of the month.
+
+If a new task’s deadline has already passed for its current period, treeDo schedules the next valid occurrence instead of immediately failing it.
+
+Weekly and monthly work can vanish after it resolves, keeping the editor focused until the next occurrence. Completed daily rows remain visible in the editor until their next day while staying out of the actionable main list.
+
+The main screen has separate Daily, Weekly, and Monthly views. Only one view is shown at a time, selected from the thumb-friendly rail along the right edge.
+
+## Deadlines instead of clock time
+
+Every actionable task has a real `nextDueAt` deadline. The user-facing UI translates it into a changing countdown rather than presenting a bare time.
+
+Countdown color communicates urgency:
+
+- calm tasks stay visually quiet
+- approaching tasks become more noticeable
+- dangerous deadlines move toward warning and failure colors
+
+When a deadline passes, the task receives a timeout failure and advances. This is deliberate: urgency is part of the mechanic, not a decorative notification.
+
+## Rarity and point distribution
+
+Rarity means **how much you care**, not how hard a task looks:
+
+- Common
+- Uncommon
+- Rare
+- Epic
+- Legend
+- Mythic
+
+Common tasks are reminders and carry no scoring weight. Higher rarities claim a larger share of the available points.
+
+### A fixed pool prevents score farming
+
+treeDo starts with a fixed pool of **2,000 base points** across the active Daily, Weekly, and Monthly trees. It distributes that pool through the hierarchy according to rarity.
+
+Imagine two active branches:
+
+```text
+Medication · Mythic
+Laundry · Rare
+```
+
+Medication receives the larger share because the user said it matters more. If Laundry is later broken into “wash,” “dry,” and “fold,” those steps divide Laundry’s existing share. They do not manufacture three times as many points.
+
+This produces three useful rules:
+
+1. Creating extra subtasks does not increase the total reward.
+2. Folder structure can reduce overwhelm without breaking scoring.
+3. Rarity stays an honest statement of personal importance.
+
+## Outcomes, MMR, and ranks
+
+Every task occurrence ends in one of three outcomes:
+
+- **Success** — earns MMR based on the task’s point value and the current rank.
+- **Manual skip** — loses half of the normal failure amount. Being honest is still costly, but better than disappearing.
+- **Timeout failure** — loses the full failure amount when the deadline passes unresolved.
+
+Ranks progress through:
+
+```text
+Bronze → Silver → Gold → Platinum → Diamond → Master → Grand Master
+```
+
+The climb becomes less forgiving at higher ranks: success gains become smaller while failure losses become larger. The default promotion target is 12,000 MMR and can be changed in settings.
+
+Completing work releases point-scaled particles into the rank meter. Promotions have a full-screen rank-up ceremony, stronger effects at higher tiers, and dedicated fanfare sounds. A performance mode disables nonessential animation and decoration on slower devices.
+
+## Keeping the main screen small
+
+The main screen is intentionally not a full task browser.
+
+- It shows no more than four tasks.
+- It searches the entire selected tree rather than showing one item per folder.
+- It only shows actionable leaves.
+- It orders them by the nearest deadline, using rarity to break ties.
+- Swiping in one direction completes a task; swiping in the other honestly skips it.
+
+The full tree remains available in the editor, but it does not compete for attention while the user is trying to act.
+
+## Reminders, widget, and sound
+
+### Configurable reminders
+
+Tasks can notify you before their deadline using offsets such as “15m before” or “2h before.” Reminder settings can be inherited from a parent branch, overridden for one task, or disabled.
+
+Android schedules reminders locally, so they do not depend on the sync server. Tapping a reminder opens treeDo. Deadline-result notifications can be disabled without disabling the underlying score penalty.
+
+### Android home-screen widget
+
+The widget shows current task and rank information without requiring the app to be open. It refreshes after task, profile, and settings changes.
+
+### Sound effects
+
+Completion, skipping, point arrivals, failures, reminders, and rank promotions have sound feedback. Sounds can be disabled, and the in-app volume control uses a perceptual curve so quiet settings remain genuinely useful.
+
+## Editing without friction
+
+- **Quick add** remembers the last destination, making repeated capture faster.
+- **Inherited settings** let a child reuse its parent’s deadline, rarity, reminders, and vanished behavior.
+- **Focused folder navigation** lets you enter a crowded branch without displaying the entire world tree.
+- **Undo and redo** cover changes made during the current app session.
+- **Emoji icons** make branches recognizable without adding explanatory text.
+- **Bottom-anchored controls** and the right-side rail keep frequent actions near the thumb.
+
+## Platforms
+
+| Platform | Experience |
 |---|---|
-| `POST /sync/push` | Upsert tasks plus ranking profile/settings; LWW on `updatedAt` |
-| `GET /sync/pull?since=<ts>` | Return changed tasks plus current profile/settings |
-| `GET /health` | Liveness check |
+| Android | Full phone app, local reminders, notification navigation, sounds, and home-screen widget |
+| Desktop | Full graphical app with the same task and editor behavior |
+| Desktop terminal | Keyboard-driven interface aligned with the desktop GUI |
+| Wear OS | Shows actionable leaf tasks and lets a paired watch report outcomes through the phone |
+| WebAssembly | Browser build for the shared Compose interface |
 
-Run with H2 in-memory for local dev. Switch to Postgres by changing the JDBC URL in `Main.kt`.
+Data is stored locally first. Android and desktop can synchronize through the included server. Wear OS communicates with the paired phone over the Wearable Data Layer rather than requiring its own server connection.
 
-### `androidApp`
+## Current project status
 
-Compose phone UI with:
+treeDo is being actively developed. Stored data and internal formats may change, and there are no compatibility guarantees yet.
 
-- main screen limited to the 4 most urgent tasks
-- tree editor with a fixed day root, folders, and nested tasks
-- custom in-app hour/minute selector with AM/PM controls
-- rarity selection
-- rank progress header
-- settings dialog for rank target MMR
+The repository currently contains:
 
-### `wearApp`
+- the shared task, scheduling, scoring, sync, reminder, and UI logic
+- Android, Wear OS, desktop GUI, desktop terminal, and browser targets
+- a Ktor synchronization server
+- automated model, repository, sync, and scoring tests
+- native desktop screenshot checks for the real Compose UI
 
-- `WearMainActivity` — Compose-for-Wear-OS UI (`ScalingLazyColumn` of tasks, tap to toggle)
-- `WearApplication` — Koin setup; loads `wearModule` which wires `WearMessageSender`
-- `wear/impl/WatchDataLayerService.kt` — `WearableListenerService` that receives DataItem pushes from phone; delegates to `WatchDataReceiver.applyItems()`
-- `wear/impl/WearMessageSender.kt` — real `MessageClient.sendMessage` command sender
+## For developers
 
-### `desktopTui`
+### Project layout
 
-A keyboard-driven terminal UI built with [Mosaic](https://github.com/JakeWharton/mosaic). It stays aligned with the desktop GUI:
+```text
+treeDo/
+├── shared/        shared models, database, scheduling, ranking, sync, and Compose UI
+├── androidApp/    Android entry point, widget, and phone integrations
+├── wearApp/       Wear OS client and phone/watch messaging
+├── desktopApp/    Compose Desktop GUI
+├── desktopTui/    keyboard-driven Mosaic terminal client
+├── webApp/        browser entry point
+└── server/        Ktor synchronization server
+```
 
-- main screen limited to the 4 most urgent tasks
-- tree editor with a fixed day root, folders, and nested tasks
-- visible rank/progress header
-- settings screen for rank target MMR
-- task success, skip, sync, add, edit, and delete flows
+### Requirements
 
-A plain JVM module using Gradle's `application` plugin, **not** Compose Desktop — Mosaic requires a real TTY and does not work via `./gradlew run` or an IDE run button (no pty is allocated). Build a distribution and run the generated script directly in a terminal emulator instead — see "Running" below.
+- JDK 17 or newer
+- Android SDK API 35 or newer for Android builds
+- the included Gradle wrapper
 
-### `desktopApp`
+Set `ANDROID_HOME`, or add `sdk.dir` to `local.properties`.
 
-Compose Desktop GUI with the same two-screen model as the TUI:
-
-- main screen limited to the 4 most urgent tasks
-- tree editor with a fixed day root, folders, and nested tasks
-- rank/MMR header
-- settings dialog for rank target MMR
-
----
-
-## Prerequisites
-
-| Tool | Minimum |
-|---|---|
-| JDK | 17+ (JBR 21 from Android Studio is detected automatically) |
-| Android SDK | API 35+ (`~/Android/Sdk`) |
-| Gradle | Wrapper included (`./gradlew`) |
-
-Set `ANDROID_HOME` or add `sdk.dir` to `local.properties` (auto-created on first build).
-
----
-
-## Running
-
-### Start the sync server
+### Run the sync server
 
 ```bash
 ./gradlew :server:run
-# Listening on http://localhost:8080
-curl http://localhost:8080/health   # {"status":"ok"}
 ```
 
-### Desktop TUI (recommended)
+The development server listens on `http://localhost:8080`. Android emulator builds use `http://10.0.2.2:8080` to reach the host machine.
 
-Mosaic needs a real TTY, so it must be run directly in a terminal emulator — **not** via `./gradlew run` or an IDE run button (both fail with "Unable to run in non-interactive mode.").
-
-```bash
-./gradlew :desktopTui:installDist
-./desktopTui/build/install/desktopTui/bin/desktopTui
-```
-
-Or use the wrapper that rebuilds and launches the current TUI in the same terminal:
-
-```bash
-./scripts/run-tui.sh
-```
-
-Keys:
-
-- main screen: `↑`/`k` and `↓`/`j` move, `Enter` success, `f` skip, `g` settings, `e` editor, `m` switch screens, `s` sync, `q` quit
-- editor screen: `Enter` opens a selected folder (or edits a leaf), `e` edits any selected row, `Esc` goes back one focused-folder level, `Home` returns to the base tree, `a` adds a child, `x` expands/collapses, `[`/`]` reorder rotation slots, `m` switches screens, `g` opens settings
-- editor form: `↑`/`↓` switch fields, `Enter` toggles field editing, deadline accepts `h:mmam`, `h:mmpm`, or `HH:mm`
-- tree rows are nested under a fixed day root and only leaf tasks appear on the main screen
-
-### Desktop app (GUI, Linux)
+### Run the desktop GUI
 
 ```bash
 DISPLAY=:0 ./gradlew :desktopApp:run
 ```
 
-Package as `.deb`:
+### Run the desktop terminal client
+
+Mosaic requires a real terminal, so use the wrapper rather than `./gradlew run`:
 
 ```bash
-./gradlew :desktopApp:packageDeb
-# output: desktopApp/build/compose/binaries/main/deb/
+./scripts/run-tui.sh
 ```
 
-Windows `.msi` scaffolding (run on Windows):
+Useful keys:
 
-```bash
-./gradlew :desktopApp:packageMsi
-```
+- `↑`/`k` and `↓`/`j` move through rows
+- `Enter` completes on the main screen or enters/edits in the tree
+- `f` skips
+- `a` adds a child
+- `e` opens the editor or edits a row
+- `x` expands or collapses
+- `[`/`]` reorders rotation slots
+- `m` switches between main and editor
+- `g` opens settings
+- `s` synchronizes
 
-### Android phone
+### Install development Android builds
 
 ```bash
 ./gradlew :androidApp:installDebug
-```
-
-The app connects to `http://10.0.2.2:8080` (Android emulator host loopback). Change the URL in `TodoApplication.kt` for a real device.
-
-### Wear OS watch
-
-```bash
 ./gradlew :wearApp:installDebug
 ```
 
-Requires the phone app to be installed and paired. The watch syncs via the Wearable Data Layer — no separate server connection needed.
+The Wear OS app requires the phone app to be installed and paired.
 
----
+### Targeted verification
 
-## Testing
-
-All tests run on the JVM — **no emulator, no physical device required**.
-
-### Run all tests
+Do not run a whole-project aggregate build in this repository. Use the smallest relevant task:
 
 ```bash
-./gradlew :shared:desktopTest :server:test
+./gradlew :shared:desktopTest
+./gradlew :desktopApp:compileKotlinDesktop
+./gradlew :desktopTui:compileKotlin
+./gradlew :androidApp:compileDebugKotlin
 ```
 
-### Native desktop visual check
-
-This project now uses the real desktop app for visual verification instead of a separate browser target.
+For native visual checks:
 
 ```bash
 ./scripts/e2e-desktop.sh
 ```
 
-What it does:
+Screenshots are written to `artifacts/e2e/`.
 
-- seeds `~/.todo/todo.db` with a fixed scenario
-- launches the real `desktopApp`
-- captures the main screen and editor screen with Linux-native screenshot tools
-- saves the images to `artifacts/e2e/`
+### Sync model
 
-The seeded scenario is designed to verify the current editor rules visually:
+- Android and desktop are offline-first and keep local SQLite databases.
+- The Ktor server accepts push/pull synchronization requests.
+- Conflicts use last-write-wins timestamps for this single-user app.
+- Deletes are synchronized as tombstones rather than immediately removed records.
+- The phone pushes task changes to Wear OS; the watch sends outcomes back to the phone.
 
-- leaf tasks appear on the main screen instead of their parent task-folder
-- only the nearest 4 tasks appear on the main screen
-- editor rows stay bottom-up, so children render above their parent while sibling groups still sort by time
+## License
 
-### What's covered
-
-| Test class | What it proves |
-|---|---|
-| `RepositoryTest` | CRUD, tombstones, profile/settings persistence, sync cursor |
-| `SyncEngineTest` | Push/pull with `MockEngine`, task/profile/settings merge |
-| `PhoneSyncCoordinatorTest` | Server sync + watch push coordination, toggle handling, tombstone propagation |
-| `WatchSyncTest` | Watch item receive, phone-push → watch-apply → watch-toggle → phone-handle round trip |
-| `RankingSystemTest` | Weighted task points, rank movement, configurable target MMR |
-| `SyncTest` (server) | REST endpoints: push/pull round trip, LWW on server, tombstones |
-| `E2ESyncTest` (server) | In-process Ktor server + two shared clients; edit on A appears on B after sync |
-
----
-
-## Gameplay Model
-
-- Every task has an absolute daily deadline.
-- The editor is a tree rooted at a fixed `Day` node.
-- Users create `Task`, `Task Folder`, `Folder`, and `Rotating Folder`. Only a `Task Folder` can organize task children and split its budget across them.
-- Folders inherit deadline, rarity, and vanished status from the closest ancestor unless they override it.
-- If you create a task with a time that has already passed today, it schedules for tomorrow.
-- Success, deadline failure, and manual skip normally move a task to the next day. An effectively vanished task instead disappears after its normal outcome score is applied.
-- Only the 4 nearest tasks appear on the main screen.
-- Only actionable leaf tasks appear on the main screen and on Wear OS.
-- Each task has a rarity: `Common`, `Uncommon`, `Rare`, `Epic`, `Legend`, `Mythic`.
-- Task points are split dynamically from a shared pool of `2000` based on active task rarity weights.
-- Normal folders never take points directly; task-folders split their budget across descendant actionable leaf tasks.
-- Rotating folders expose one user-ordered child slot at a time; inactive slots do not consume points or time out.
-- Success, skip, or a missed deadline resolves the current occurrence. A rotating slot advances after its required task-folder leaves resolve.
-- Completed rows are shown in the editor until their next due day; folders never receive a separate score.
-- The rank target MMR defaults to `12000` and can be changed in settings.
-
-## Debugging
-
-To wipe local databases during development:
-
-```bash
-./scripts/nuke-db.sh
-```
-
-### How we test without emulators
-
-The Android/GMS-specific code (`DataClient`, `MessageClient`, `WearableListenerService`) is isolated in thin delegation wrappers that contain **no business logic**. All logic lives in pure Kotlin classes:
-
-```
-WearDataPusher (interface)
-    ├── AndroidWearDataPusher   ← real GMS impl (verified by compilation)
-    └── FakeWearDataPusher      ← in-memory, used in tests
-
-WatchCommandSender (interface)
-    ├── WearMessageSender       ← real GMS impl (verified by compilation)
-    └── FakeWatchCommandSender  ← in-memory, used in tests
-```
-
-The `PhoneSyncCoordinator`, `WatchDataReceiver`, and `WatchActionHandler` classes are 100% plain Kotlin and tested with these fakes on the JVM.
-
-### Android instrumented tests (requires device/emulator)
-
-```bash
-./gradlew :androidApp:connectedDebugAndroidTest
-```
-
----
-
-## Sync protocol details
-
-### Push (client → server)
-
-`POST /sync/push` sends a batch of `TodoItem` objects. Server applies LWW: if the incoming `updatedAt` is greater than the stored value, the item is overwritten.
-
-### Pull (server → client)
-
-`GET /sync/pull?since=<cursor>` returns all items with `updatedAt > cursor`. The cursor is the server's clock at the time of the previous pull, stored in the local `SyncMeta` table.
-
-### Deletes
-
-Items are never removed from the DB. `deleted = true` acts as a tombstone. Tombstones propagate through push/pull and through the Wearable Data Layer push.
-
-### Phone → Watch
-
-After every `PhoneSyncCoordinator.syncAll()` or local change, `pushToWatch()` serialises `getAllItems()` (including tombstones) to JSON and writes it to the `/todo/items` DataItem. The watch's `WatchDataLayerService` receives the `DATA_CHANGED` event and calls `WatchDataReceiver.applyItems()`.
-
-### Watch → Phone
-
-When the user taps a task on the watch, `WatchActionHandler.toggleDone()`:
-1. Updates the local SQLite DB immediately (snappy UI).
-2. Sends `/todo/toggle/{id}` via `MessageClient` to the nearest connected phone node.
-
-`PhoneWearListenerService.onMessageReceived()` receives the message and calls `PhoneSyncCoordinator.handleWatchToggle(id)`, which toggles the item and pushes the updated list back to the watch.
-
----
-
-## iOS (future)
-
-The `shared` module has no iOS source sets yet, but the KMP structure is ready. Add `iosMain` to `shared/build.gradle.kts`, add Ktor's Darwin engine, and use `NativeSQLiteDriver`. The Wearable Data Layer is Android-only; iOS would sync directly to the Ktor server.
+treeDo is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). It may be used, changed, and redistributed for permitted noncommercial purposes. Commercial use is not granted by this license.
